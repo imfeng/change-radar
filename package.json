@@ -1,0 +1,25 @@
+{
+  "name": "change-radar",
+  "version": "1.0.0",
+  "description": "Deployment-aware change intelligence for Jira and Atlassian MCP",
+  "scripts": {
+    "test": "node --test",
+    "seed": "node scripts/seed.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
+    "@forge/kvs": "^2.1.3",
+    "@forge/react": "^12.6.0",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@forge/cli": "16.0.0"
+  },
+  "private": true,
+  "overrides": {
+    "prosemirror-view": "1.42.3"
+  }
+}

@@ -1,0 +1,157 @@
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+  rovo:
+    tag: radar
+    description: Explain Jira release blockers and risk, and find changes since a recorded deployment.
+    keywords: [deployments, release-risk, blockers, owners]
+permissions:
+  scopes:
+    - read:jira-work
+    - storage:app
+resources:
+  - key: project-radar
+    path: src/frontend/project.jsx
+  - key: admin-rules
+    path: src/frontend/admin.jsx
+modules:
+  jira:projectPage:
+    - key: change-radar-project
+      resource: project-radar
+      render: native
+      title: Change Radar
+      resolver:
+        function: project-resolver
+  jira:adminPage:
+    - key: change-radar-settings
+      resource: admin-rules
+      render: native
+      title: Change Radar Settings
+      useAsConfig: true
+      resolver:
+        function: admin-resolver
+  rovo:mcp:
+    - key: change-radar-mcp
+      name: Change Radar
+      tools:
+        - changes-since-last-deploy
+        - issues-in-release
+        - risky-changes
+        - release-notes-draft
+        - who-to-ask
+        - blockers-for-release
+  action:
+    - key: changes-since-last-deploy
+      name: Changes since last deployment
+      function: changesSinceLastDeploy
+      actionVerb: GET
+      description: Find recorded changes merged since the latest successful deployment receipt for a Jira project and environment. Reports missing or incomplete evidence.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        environment:
+          title: Deployment environment
+          type: string
+          required: true
+          description: Environment slug such as production or staging.
+    - key: issues-in-release
+      name: Issues in release
+      function: issuesInRelease
+      actionVerb: GET
+      description: List Jira issues for a project fix version, with status, priority and assignee.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        version:
+          title: Jira version
+          type: string
+          required: true
+          description: Exact fix version name or numeric Jira version ID.
+    - key: risky-changes
+      name: Risky changes in release
+      function: riskyChanges
+      actionVerb: GET
+      description: Rank risk signals for recorded release changes, including sensitive paths, missing test changes, missing issue links and large diffs.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        version:
+          title: Jira version
+          type: string
+          required: true
+          description: Exact fix version name or numeric Jira version ID.
+    - key: release-notes-draft
+      name: Release notes draft
+      function: releaseNotesDraft
+      actionVerb: GET
+      description: Draft release notes from completed Jira issues grouped by issue type, with a separate list of release blockers and risks.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        version:
+          title: Jira version
+          type: string
+          required: true
+          description: Exact fix version name or numeric Jira version ID.
+    - key: who-to-ask
+      name: Who to ask about a path
+      function: whoToAsk
+      actionVerb: GET
+      description: Suggest recent change authors or Jira assignees for a repository-relative file or directory in a Jira project.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        path:
+          title: Repository path
+          type: string
+          required: true
+          description: Repository-relative file or directory such as db/migrations.
+    - key: blockers-for-release
+      name: Blockers for release
+      function: blockersForRelease
+      actionVerb: GET
+      description: List unresolved release issues and Jira dependencies that block them, with issue references and assignees where known.
+      inputs:
+        project:
+          title: Jira project key
+          type: string
+          required: true
+          description: Project key such as RADAR.
+        version:
+          title: Jira version
+          type: string
+          required: true
+          description: Exact fix version name or numeric Jira version ID.
+  function:
+    - key: project-resolver
+      handler: index.projectHandler
+    - key: admin-resolver
+      handler: index.adminHandler
+    - key: changesSinceLastDeploy
+      handler: index.changesSinceLastDeploy
+    - key: issuesInRelease
+      handler: index.issuesInRelease
+    - key: riskyChanges
+      handler: index.riskyChanges
+    - key: releaseNotesDraft
+      handler: index.releaseNotesDraft
+    - key: whoToAsk
+      handler: index.whoToAsk
+    - key: blockersForRelease
+      handler: index.blockersForRelease
