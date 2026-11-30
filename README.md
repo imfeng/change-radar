@@ -1,74 +1,72 @@
 # Change Radar
 
-Change Radar gives release engineers, reviewers, and coding agents a shared answer to two questions: what merged after the last successful deployment, and what needs attention before the next release?
+Change Radar gives release engineers, code reviewers, and AI coding agents a shared, deterministic answer to four release questions: **what merged after the last successful deployment, did a later rollout fail, what is blocking or risky in the next Jira Fix Version, and who should review a changed path?**
 
-Open it from a Jira project to compare environments, find release blockers, and see why a change was flagged. Use the same data from a Rovo Studio agent or an MCP-compatible coding client to draft notes or find someone who has worked on a path.
+Open **Change Radar** inside any Jira Software project for a 4-tab native UI Kit console (**Environment Drift**, **Release Readiness**, **Release Notes Draft**, and **Who to Ask**), configure installation-wide risk rules in **Jira Admin**, and query the exact same read-only backend from **Rovo Studio**, **Claude Code**, **Cursor**, or **Codex CLI** via `rovo:mcp`.
 
 ## How it works
 
-- Jira fix versions and enhanced issue search define release membership. Changes and deployment receipts are structured properties on visible Jira issues. A receipt records environment, outcome, and timestamp. The app uses the newest successful receipt and compares exact UTC timestamps. A Jira version’s release date does not supply an environment baseline.
-- The risk score adds 3 points for a sensitive path and 2 points each for a complete diff with no matching test path, zero recorded Jira issue links, and a diff at or above the configured size. Missing data is shown as unknown. The score directs review and has no deployment side effects.
-- The blocker list includes unfinished release issues, explicitly tagged release blockers, and visible upstream blocking links. Draft notes group completed issues by Jira issue type. Path contacts are suggested from recorded authors or Jira assignees.
-- Forge UI Kit and six read-only Forge actions use the same backend. Jira requests run as the invoking user via `requestJira`. Forge KVS stores installation-wide rules. Saving settings requires Jira’s global **Administer Jira** permission. Jira records are queried on demand.
-- Each query scans up to four Jira result pages and returns up to 30 rows per list. `partial` means the Jira scan had more pages. `omitted` counts rows beyond the response limit within the scanned set.
+- **Environment baselines & failed-rollout isolation:** Jira Fix Versions and enhanced JQL search (`/rest/api/3/search/jql`) define release membership, while structured Jira issue properties (`change-radar.change` and `change-radar.deployment`) record change diffs and deployment receipts. Change Radar anchors each environment (`production`, `staging`, etc.) to the newest `successful` receipt using exact RFC 3339 UTC timestamps (`Z` or `+00:00`, up to nanosecond precision) and explicitly surfaces any newer `failed` or `rolled_back` receipts (`ignoredFailedDeployments`) without advancing the cutoff.
+- **Explainable risk scoring vs. explicit unknowns:** Sensitive path globs add **3 points**; a complete diff (`pathsComplete: true`) with zero matching test files adds **2 points**; an explicit zero-link record (`issueKeys: []`) adds **2 points**; and a diff at or above `largeDiffLines` (default **400**) adds **2 points**. Absent metadata never becomes a false penalty—it is reported under `Unknown` (`0 points`).
+- **Blockers, release notes & path ownership:** Blockers combine unfinished release issues, `release-blocker` labels, and upstream `Blocks` (`is blocked by`) Jira links. Release notes group completed issues by Jira issue type into copy-ready Markdown while keeping open blockers and flagged risks separate. Path contacts rank recorded change authors ahead of Jira assignees.
+- **Zero-egress, read-only user security:** All four UI tabs and all six `rovo:mcp` actions share one `nodejs24.x` Forge backend with **zero external `remotes`** and **zero Jira write scopes** (`read:jira-work` + `storage:app` only). Every Jira call executes as the invoking user via `api.asUser().requestJira(...)`. Risk rules live in strictly consistent Forge KVS (`@forge/kvs`), gated behind Jira's global **Administer Jira** permission.
+- **Bounded pagination:** Each JQL scan reads up to 4 pages (200 issues) and returns up to 30 rows per list (`partial: true` flags unvisited pages; `omitted` counts rows beyond 30 within the scanned set).
 
-[Forge Jira authentication](https://developer.atlassian.com/platform/forge/apis-reference/fetch-api-product.requestjira/) · [Jira enhanced issue search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/) · [Jira project versions](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-project-versions/) · [Jira issue linking model](https://developer.atlassian.com/cloud/jira/platform/issue-linking-model/) · [Jira permissions](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-permissions/) · [Forge KVS](https://developer.atlassian.com/platform/forge/storage-reference/kvs/)
+[Forge Jira authentication](https://developer.atlassian.com/platform/forge/apis-reference/fetch-api-product.requestjira/) · [Jira issue linking model](https://developer.atlassian.com/cloud/jira/platform/issue-linking-model/) · [Forge KVS](https://developer.atlassian.com/platform/forge/storage-reference/kvs/) · [Rovo MCP module](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
 
 ## Judge walkthrough
 
-1. Open the submission’s Forge installation link. Select a Jira test site you administer, then install **Change Radar**.
-2. Create a Jira Software project with a standard workflow, version support, and the Labels and Fix versions fields. Use a dedicated demo project such as `RADAR`.
-3. Run the seed command below. Open the project, select **Change Radar** in its navigation, and grant app access if prompted. Give Jira a moment to index the new issues.
-4. Select **Radar Demo 2.8.0**. The invoice migration should rank high because it touches migration and infrastructure files, lacks a recorded test-file change, and exceeds the default line threshold. The contract change should show a missing Jira link. The worker-build record should show unknown evidence.
-5. Compare `production` and `staging`. Production has three recorded merges after its successful receipt. Staging has one. The later failed production receipt is ignored. A new environment with no receipts shows an explicit missing baseline.
-6. In **Jira settings → Apps → Manage apps**, select **Configure** for Change Radar and change the threshold from 400 to 1,000. Refresh the project page and check that the migration’s large-diff signal disappears. Restore the setting when finished.
-7. Connect a client using [the MCP guide](docs/mcp.md). Ask: “In RADAR, what changed since production deployed, and who should review db/migrations?” Then ask for draft notes or blockers for **Radar Demo 2.8.0**.
-
-Use the installation link supplied with the entry. Source-build and link-generation instructions follow. [Forge distribution guide](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app)
+1. Open the submission's Forge installation link, select a Jira Cloud test site you administer, and install **Change Radar**.
+2. Create a Jira Software project with standard issue types (`Task`, `Bug`, `Story`), Fix Versions, Labels, and Issue Linking enabled (for example `RADAR`).
+3. *(Optional but recommended for full CI receipt & diff demo)* Run the seed command below, then open the project, select **Change Radar** in project navigation, and grant app access if prompted.
+4. On **Environment Drift**, inspect the side-by-side **Environment comparison** table (`production` vs. `staging`):
+   - `production` shows 3 merges since `Radar Demo 2.7.0` and highlights **1 ignored failed deployment** (`Radar Demo 2.8.0`), proving the failed rollout did not move the cutoff.
+   - Click `staging` to view its newer `Radar Demo 2.8.0` baseline and single post-deploy merge.
+5. Switch to **Release Readiness** and select **Radar Demo 2.8.0 (Unreleased)**:
+   - The invoice migration scores **7** (`db/migrations/...` + `infra/worker.tf`, missing test path, `725` lines >= `400`) and blocks the rollback task via a real Jira `Blocks` link.
+   - The invoice contract change flags zero linked Jira issues (`Score 7`); the worker build displays `Unknown` evidence (`No recorded signals`).
+   - Click **`Who owns db/migrations?`** on the migration row to jump to **Who to Ask** (`Sam Rivera`, recorded change author), then inspect **Release Notes Draft** for copy-ready Markdown.
+6. In **Jira settings → Apps → Manage apps → Change Radar → Configure**, change the large-diff threshold from `400` to `1000` and click **Save risk rules**. Click **Refresh data** in Change Radar to watch the migration's `large-diff` signal disappear (`Score 7` → `Score 5`). Use **Reset to defaults** when finished.
+7. Connect Rovo Studio, Claude Code, Cursor, or Codex CLI via [docs/mcp.md](docs/mcp.md) and install [skills/change-radar/SKILL.md](skills/change-radar/SKILL.md). Ask: *"In RADAR, what merged since production last deployed, did any deploy fail, and who should review db/migrations?"* Then ask for release notes and blockers for `Radar Demo 2.8.0`.
 
 ### Seed demo data
 
-From a checkout of the source, use Node 24.22.1 or later in the Node 24 line. Supply a Jira API token and user with permission to browse the demo project, create and edit issues, transition issues, and administer project versions. For a scoped Jira token, set `JIRA_CLOUD_ID` and grant the Jira permissions for issue reads and writes and version creation. The seed script checks that the Cloud ID belongs to the named site. For example:
+Requires Node `24.22.1+` (or `22.23.4+`) and a Jira API token with project browse, issue create/edit/link/transition, and version admin permissions:
 
 ```bash
 export JIRA_EMAIL='your-account@example.org'
-export JIRA_CLOUD_ID='your-site-cloud-uuid'
-# Supply JIRA_API_TOKEN through your shell's secret workflow.
+export JIRA_CLOUD_ID='your-site-cloud-uuid'   # Required only for scoped tokens
+# Export JIRA_API_TOKEN via your shell secret manager
 npm run seed -- --site YOUR-SITE.atlassian.net --project RADAR
 npm run seed -- --site YOUR-SITE.atlassian.net --project RADAR --apply
 ```
 
-The first command previews planned writes. The second command creates two versions, six release issues, and three simulated deployment receipts as real Jira issues with a demo marker. After Jira indexes a run, re-running reuses seeded issues and versions. Run one seed process per project. If the workflow requires intermediate transitions, the script prints the issue keys to move to Done manually.
+The first command previews planned writes offline. `--apply` idempotently creates 2 versions, 6 release/change issues, 1 `Blocks` dependency link, and 3 deployment receipts. For real CI pipelines, see [docs/evidence.md](docs/evidence.md). (Jira Software's native [Deployments REST API](https://developer.atlassian.com/cloud/jira/software/rest/api-group-deployments/) retrieves single deployments only by exact `(pipelineId, environmentId, deploymentSequenceNumber)` keys and is restricted to `devops:deploymentInfoProvider` apps, whereas issue receipts support direct environment-cutoff JQL queries.)
 
-For a new project or CI pipeline, see [recording change and deployment evidence](docs/evidence.md). The demo runs on Jira alone. Bitbucket Pipelines or another CI provider can publish the same Jira evidence and attach a source URL. This build does not call Bitbucket directly. The documented provider-facing Jira deployment API retrieves an individual deployment by exact pipeline, environment, and sequence identifiers. [Jira deployment API](https://developer.atlassian.com/cloud/jira/software/rest/api-group-deployments/) · [Forge Bitbucket authentication](https://developer.atlassian.com/platform/forge/apis-reference/fetch-api-product.requestbitbucket/) · [Jira API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/) · [Find your Cloud ID](https://support.atlassian.com/jira/kb/retrieve-my-atlassian-sites-cloud-id/)
-
-## Develop and distribute
+## Develop, verify offline & distribute
 
 ```bash
-node --version
+node --version          # Node 24.22.1+ (or project-local .tools/node-v24.22.1-darwin-arm64/bin)
 npm ci
-npm test
-npx forge --version
+npm test                # 19 offline unit, resolver, seeder & manifest parity tests
+npm run verify          # Offline @forge/manifest schema + @forge/lint (0 errors/0 warnings) + UI & Node bundlers
+npx forge --version     # Use npx forge so Foundry's `forge` binary on PATH cannot shadow Atlassian CLI
 ```
 
-The local build used Node 24.22.1 from a checksum-verified Node.js tarball unpacked into this project's ignored `.tools/` directory. The global Node installation was not modified. Use the project-local Atlassian CLI through `npx forge`; a bare `forge` may resolve to Foundry. [Forge CLI requirements](https://developer.atlassian.com/platform/forge/getting-started/)
-
-Set `FORGE_EMAIL` and `FORGE_API_TOKEN` in your shell, then run the following. The first command replaces the placeholder app ID in the checked-in manifest. Skip registration on subsequent runs for the same app.
+To register, deploy, and generate a judge installation link (requires `FORGE_EMAIL` and `FORGE_API_TOKEN`):
 
 ```bash
 npx forge register 'Change Radar'
 npx forge lint
 npx forge deploy -e development
-npx forge site provision   # If you need a demo site
-npx forge install --demo-site --product jira -e development
+npx forge install --demo-site --product jira -e development   # Or --site YOUR-SITE.atlassian.net
+npx forge deploy -e production
 ```
 
-If you already have a Jira development site, use `npx forge install --site YOUR-SITE.atlassian.net --product jira -e development` instead. See [STATUS.md](STATUS.md) for the known CLI schema mismatch involving the newly documented `app.rovo` field and current verification status.
-
-After you verify the development installation, deploy with `npx forge deploy -e production`. In the app’s Atlassian Developer Console, open **Distribution**, enable **Sharing**, complete the form, and copy the installation link. Test a clean installation before publishing the link. [Register reference](https://developer.atlassian.com/platform/forge/cli-reference/register/) · [Deploy reference](https://developer.atlassian.com/platform/forge/cli-reference/deploy/) · [Distribute your app](https://developer.atlassian.com/platform/forge/distribute-your-apps/)
+In the Atlassian Developer Console, open **Change Radar → Distribution → Edit**, select **Sharing**, choose **Jira**, save, and copy the installation link ([Distribute your apps](https://developer.atlassian.com/platform/forge/distribute-your-apps/#start-sharing-your-app)).
 
 ## Platform references
 
-- [Rovo MCP](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) · [Action handler and payload](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/) · [App metadata](https://developer.atlassian.com/platform/forge/manifest-reference/#rovo-metadata) · [Rovo MCP with Jira](https://developer.atlassian.com/platform/forge/read-jira-issues-with-a-rovo-mcp-tool/)
-- [Modern Forge UI Kit](https://developer.atlassian.com/platform/forge/ui-kit/) · [Forge resolver](https://developer.atlassian.com/platform/forge/runtime-reference/forge-resolver/) · [Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/) · [Jira admin page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-admin-page/)
-- [Jira issues](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/) · [Jira issue properties](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-properties/) · [Jira projects](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-projects/) · [Codegeist rules](https://codegeist2026.devpost.com/rules)
+- [Rovo MCP](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) · [Rovo Action](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/) · [Read Jira issues with a Rovo MCP tool](https://developer.atlassian.com/platform/forge/read-jira-issues-with-a-rovo-mcp-tool/) · [Forge manifest reference](https://developer.atlassian.com/platform/forge/manifest-reference/)
+- [Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/) · [Jira admin page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-admin-page/) · [UI Kit Tabs](https://developer.atlassian.com/platform/forge/ui-kit/components/tabs/) · [UI Kit DynamicTable](https://developer.atlassian.com/platform/forge/ui-kit/components/dynamic-table/) · [UI Kit CodeBlock](https://developer.atlassian.com/platform/forge/ui-kit/components/code-block/)
+- [Codegeist 2026 rules](https://codegeist2026.devpost.com/rules) · [Forge changelog](https://developer.atlassian.com/platform/forge/changelog/)

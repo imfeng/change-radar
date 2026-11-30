@@ -2,10 +2,14 @@ app:
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
   runtime:
     name: nodejs24.x
-  rovo:
-    tag: radar
-    description: Explain Jira release blockers and risk, and find changes since a recorded deployment.
-    keywords: [deployments, release-risk, blockers, owners]
+  # Note: Atlassian announced `app.rovo` discovery metadata on Nov 27, 2026 with
+  # enforcement starting Jan 5, 2027, while @forge/cli 16.0.0 (@forge/manifest 13.9.1)
+  # still rejects `app.rovo` under `additionalProperties: false`. Uncomment once your
+  # installed @forge/cli schema includes `app.rovo`:
+  # rovo:
+  #   tag: radar
+  #   description: Explain Jira release blockers and risk, and find changes since a recorded deployment.
+  #   keywords: [deployments, release-risk, blockers, owners]
 permissions:
   scopes:
     - read:jira-work

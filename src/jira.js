@@ -8,7 +8,15 @@ const PAGE_LIMIT = 4;
 
 export function jiraClient(request, route) {
   async function read(path, options) {
-    const response = await request(path, options);
+    let response;
+    try {
+      response = await request(path, options);
+    } catch (error) {
+      if (error?.name === 'AssertionError') throw error;
+      throw new Error(
+        'Jira user authorization is required. Open Change Radar inside Jira once to grant app consent in Connected Apps, then retry.'
+      );
+    }
     if (!response.ok) {
       const hint = {
         401: 'Open Change Radar in Jira and grant app access, then retry.',

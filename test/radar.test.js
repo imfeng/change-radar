@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createRadar } from '../src/radar.js';
 import { DEFAULT_RULES, repoPath, scoreChange, validateRules } from '../src/rules.js';
 import { CHANGE_PROPERTY, DEPLOY_PROPERTY, jiraClient } from '../src/jira.js';
+import { RULES_KEY, createHandlers } from '../src/index.js';
+import { CURRENT, DEMO_CHANGES, DEMO_DEPLOYMENTS, PRIOR, seed } from '../scripts/seed.mjs';
+import { validate as validateManifest } from '../node_modules/@forge/cli/node_modules/@forge/manifest/out/index.js';
 
 const project = 'RADAR';
 const version = '2026.12';
@@ -19,8 +23,8 @@ function issue(key, { change, receipt, status = open, labels = [], links = [], a
   };
 }
 
-function receipt(key, environment, state, deployedAt) {
-  return issue(key, { receipt: { schema: 1, environment, state, deployedAt, source: 'https://ci.example.org/run/7?secret=discard' } });
+function receipt(key, environment, state, deployedAt, release = null) {
+  return issue(key, { receipt: { schema: 1, environment, state, deployedAt, ...(release ? { release } : {}), source: 'https://ci.example.org/run/7?secret=discard' } });
 }
 
 function mockRadar({ issues = [], deploys = [], partial = false, versions = [{ name: version, id: '17' }], rules = DEFAULT_RULES } = {}) {
@@ -39,7 +43,7 @@ function mockRadar({ issues = [], deploys = [], partial = false, versions = [{ n
       isLast: !partial
     });
   }, route);
-  return { radar: createRadar(jira, async () => rules), searches };
+  return { radar: createRadar(jira, async () => rules), jira, searches };
 }
 
 test('risk scores combine path, no-test, no-link and size evidence', () => {
@@ -184,4 +188,213 @@ test('Jira failures propagate without leaking response data; admin permission is
   }, route);
   assert.equal(await denied.isAdmin(), false);
   assert.equal(await allowed.isAdmin(), true);
+});
+
+test('RFC 3339 microsecond/nanosecond and +00:00 CI timestamps normalize cleanly while impossible dates are rejected', async () => {
+  const { radar } = mockRadar({
+    deploys: [
+      receipt('RADAR-1', 'production', 'successful', '2026-01-02T10:00:00.123456+00:00', '2.7.0')
+    ],
+    issues: [
+      issue('RADAR-2', { change: { schema: 1, mergedAt: '2026-01-02T11:30:00.987654321Z', author: 'Sam Rivera', paths: ['db/migrations/001.sql'], pathsComplete: true, lines: 45, issueKeys: ['RADAR-2'] } }),
+      issue('RADAR-3', { change: { schema: 1, mergedAt: '2026-02-31T10:00:00Z' } }),
+      issue('RADAR-4', { change: { schema: 1, mergedAt: '2026-01-02T12:00:00+08:00' } })
+    ]
+  });
+  const prod = await radar.changes({ project, environment: 'production' });
+  assert.equal(prod.baseline.deployedAt, '2026-01-02T10:00:00.123Z');
+  assert.deepEqual(prod.changes.items.map(item => item.key), ['RADAR-2']);
+  assert.equal(prod.changes.items[0].mergeTime, '2026-01-02T11:30:00.987Z');
+  assert.equal(prod.changes.items[0].author, 'Sam Rivera');
+  assert.equal(prod.changes.items[0].lines, 45);
+  assert.deepEqual(prod.changes.items[0].paths, ['db/migrations/001.sql']);
+  assert.equal(prod.changes.items[0].pathsComplete, true);
+  assert.deepEqual(prod.unknownMergeTime.items.map(item => item.key), ['RADAR-3', 'RADAR-4']);
+});
+
+test('later failed deployments are surfaced explicitly without advancing the cutoff; environment comparison summarizes drift', async () => {
+  const { radar } = mockRadar({
+    deploys: [
+      receipt('RADAR-1', 'production', 'successful', '2026-01-02T10:00:00Z', '2.7.0'),
+      receipt('RADAR-2', 'production', 'failed', '2026-01-03T13:00:00Z', '2.8.0'),
+      receipt('RADAR-3', 'staging', 'successful', '2026-01-03T10:00:00Z', '2.8.0'),
+      receipt('RADAR-4', 'canary', 'rolled_back', '2026-01-03T11:00:00Z', '2.8.0-rc1')
+    ],
+    issues: [
+      issue('RADAR-9', { change: { schema: 1, mergedAt: '2026-01-03T12:00:00Z', paths: ['db/migrations/0280.sql'], pathsComplete: true, lines: 725, issueKeys: ['RADAR-9'], author: 'Sam Rivera' } }),
+      issue('RADAR-6', { change: { schema: 1, mergedAt: '2026-01-02T18:00:00Z', paths: ['checkout/retry.ts', 'checkout/retry.test.ts'], pathsComplete: true, lines: 138, issueKeys: ['RADAR-6'], author: 'Morgan Chen' } })
+    ]
+  });
+
+  const prod = await radar.changes({ project, environment: 'production' });
+  assert.equal(prod.baseline.key, 'RADAR-1');
+  assert.equal(prod.ignoredFailedDeployments.total, 1);
+  assert.equal(prod.ignoredFailedDeployments.items[0].key, 'RADAR-2');
+  assert.equal(prod.ignoredFailedDeployments.items[0].state, 'failed');
+
+  const matrix = await radar.environments(project);
+  assert.deepEqual(matrix.environments.map(item => item.environment), ['production', 'staging', 'canary']);
+  const [prodEnv, stageEnv, canaryEnv] = matrix.environments;
+  assert.equal(prodEnv.changesSinceCount, 2);
+  assert.equal(prodEnv.ignoredFailedCount, 1);
+  assert.equal(prodEnv.maxRiskScore, 7);
+  assert.equal(stageEnv.changesSinceCount, 1);
+  assert.equal(stageEnv.ignoredFailedCount, 0);
+  assert.equal(canaryEnv.status, 'no-baseline');
+  assert.equal(canaryEnv.latestFailed.key, 'RADAR-4');
+});
+
+test('release notes draft renders copy-ready Markdown separating completed work from blockers and risks', async () => {
+  const migration = issue('RADAR-2', {
+    labels: ['release-blocker'],
+    change: { schema: 1, paths: ['db/migrations/0280.sql'], pathsComplete: true, lines: 725, issueKeys: ['RADAR-2'], author: 'Sam Rivera' }
+  });
+  const checkout = issue('RADAR-3', {
+    status: done,
+    change: { schema: 1, paths: ['checkout/retry.ts', 'checkout/retry.test.ts'], pathsComplete: true, lines: 138, issueKeys: ['RADAR-3'], author: 'Morgan Chen' }
+  });
+  const { radar } = mockRadar({ issues: [migration, checkout] });
+  const notes = await radar.notes({ project, version });
+  assert.match(notes.markdown, /## Release Notes Draft — RADAR · 2026\.12/);
+  assert.match(notes.markdown, /### Task\n- \*\*RADAR-3\*\* — Work for RADAR-3/);
+  assert.match(notes.markdown, /### Open Release Blockers \(1 — Hold Before Shipping\)/);
+  assert.match(notes.markdown, /### Flagged Change Risks \(1\)/);
+  assert.match(notes.markdown, /\*\*RADAR-2\*\* \(Score 7\)/);
+});
+
+test('MCP and Rovo actions support payload.context.jira.projectKey fallback and reject malformed explicit inputs', async () => {
+  const { radar } = mockRadar({
+    deploys: [receipt('RADAR-1', 'production', 'successful', '2026-01-02T10:00:00Z')],
+    issues: [issue('RADAR-2', { status: done, change: { schema: 1, mergedAt: newer, paths: ['db/migrations/a.sql'], author: 'Sam Rivera' } })]
+  });
+  const rovoContext = { jira: { projectKey: 'radar' } };
+  const fromContext = await radar.changes({ environment: 'production', context: rovoContext });
+  assert.equal(fromContext.project, 'RADAR');
+  assert.equal(fromContext.changes.total, 1);
+
+  const contacts = await radar.contacts({ path: 'db/migrations', context: rovoContext });
+  assert.equal(contacts.project, 'RADAR');
+  assert.equal(contacts.contacts.items[0].name, 'Sam Rivera');
+
+  await assert.rejects(radar.changes(), /project key/);
+  await assert.rejects(radar.changes({ project: 'bad"key', environment: 'production', context: rovoContext }), /project key/);
+});
+
+test('jiraClient wraps thrown asUser remote-MCP consent exceptions without leaking internal error details', async () => {
+  const unconsented = jiraClient(async () => {
+    throw new Error('NEEDS_AUTHENTICATION_ERR: token=secret-oauth-value');
+  }, route);
+  await assert.rejects(
+    unconsented.versions('RADAR'),
+    /^Error: Jira user authorization is required\. Open Change Radar inside Jira once/
+  );
+});
+
+test('Forge projectHandler and adminHandler enforce context, admin permissions, saveRules and resetRules', async () => {
+  let isAdmin = true;
+  const store = new Map();
+  const jira = jiraClient(async (path, options) => {
+    if (path === '/rest/api/3/mypermissions?permissions=ADMINISTER') {
+      return Response.json({ permissions: { ADMINISTER: { havePermission: isAdmin } } });
+    }
+    if (path.endsWith('/versions')) return Response.json([{ id: '17', name: '2.8.0', released: false }]);
+    assert.equal(options.method, 'POST');
+    return Response.json({ issues: [], isLast: true });
+  }, route);
+  const kvsStore = {
+    get: async key => store.get(key),
+    set: async (key, value) => { store.set(key, value); }
+  };
+  const { projectHandler, adminHandler } = createHandlers({ jira, kvsStore });
+
+  await assert.rejects(
+    projectHandler({ call: { functionKey: 'versions', payload: {} }, context: {} }),
+    /inside a Jira project/
+  );
+
+  const projectCtx = { extension: { project: { key: 'RADAR' } } };
+  const versions = await projectHandler({ call: { functionKey: 'versions', payload: {} }, context: projectCtx });
+  assert.equal(versions[0].name, '2.8.0');
+
+  const envs = await projectHandler({ call: { functionKey: 'environments', payload: {} }, context: projectCtx });
+  assert.deepEqual(envs.environments.map(e => e.environment), ['production', 'staging']);
+
+  const saved = await adminHandler({
+    call: { functionKey: 'saveRules', payload: { patterns: '**/migrations/**', testPatterns: '**/*.test.*', largeDiffLines: '1000' } },
+    context: {}
+  });
+  assert.equal(saved.largeDiffLines, 1000);
+  assert.equal(store.get(RULES_KEY).largeDiffLines, 1000);
+
+  const active = await projectHandler({ call: { functionKey: 'activeRules', payload: {} }, context: projectCtx });
+  assert.equal(active.largeDiffLines, 1000);
+
+  const reset = await adminHandler({ call: { functionKey: 'resetRules', payload: {} }, context: {} });
+  assert.equal(reset.largeDiffLines, DEFAULT_RULES.largeDiffLines);
+
+  isAdmin = false;
+  await assert.rejects(
+    adminHandler({ call: { functionKey: 'saveRules', payload: DEFAULT_RULES }, context: {} }),
+    /Administer Jira permission/
+  );
+});
+
+test('seed script creates versions, receipts, change properties, transitions and blocking issue link idempotently', async () => {
+  assert.equal(DEMO_CHANGES.length, 6);
+  assert.equal(DEMO_DEPLOYMENTS.length, 3);
+  const calls = [];
+  let counter = 0;
+  const createdKeys = new Map();
+  const mockFactory = () => async (path, method = 'GET', data) => {
+    calls.push({ path, method, data });
+    if (path.startsWith('/rest/api/3/project/RADAR?expand=issueTypes')) {
+      return { id: '10000', issueTypes: [{ id: '1', name: 'Task', subtask: false }, { id: '2', name: 'Bug', subtask: false }, { id: '3', name: 'Story', subtask: false }] };
+    }
+    if (path === '/rest/api/3/project/RADAR/versions') return [];
+    if (path === '/rest/api/3/version' && method === 'POST') {
+      return { id: data.name === PRIOR ? '10' : '20', name: data.name };
+    }
+    if (path === '/rest/api/3/search/jql') return { issues: [], isLast: true };
+    if (path === '/rest/api/3/issue' && method === 'POST') {
+      const key = `RADAR-${++counter}`;
+      const seedLabel = data.fields.labels.find(l => l.startsWith('cr-seed-'));
+      createdKeys.set(seedLabel, key);
+      return { key };
+    }
+    if (path.includes('/properties/') && method === 'GET') throw new Error('GET /prop returned HTTP 404.');
+    if (path.includes('/properties/') && method === 'PUT') return undefined;
+    if (path.endsWith('?fields=status')) return { fields: { status: open } };
+    if (path.endsWith('/transitions') && method === 'GET') return { transitions: [{ id: '31', to: done, hasScreen: false }] };
+    if (path.endsWith('/transitions') && method === 'POST') return undefined;
+    if (path === '/rest/api/3/issueLinkType') {
+      return { issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }] };
+    }
+    if (path.endsWith('?fields=issuelinks')) return { fields: { issuelinks: [] } };
+    if (path === '/rest/api/3/issueLink' && method === 'POST') return undefined;
+    throw new Error(`Unexpected call: ${method} ${path}`);
+  };
+
+  await seed({ site: 'demo.atlassian.net', project: 'RADAR', apply: true }, mockFactory);
+  const linkCall = calls.find(c => c.path === '/rest/api/3/issueLink' && c.method === 'POST');
+  assert.ok(linkCall, 'Expected a Jira Blocks issue link to be created');
+  assert.deepEqual(linkCall.data, {
+    type: { name: 'Blocks' },
+    inwardIssue: { key: createdKeys.get('cr-seed-migration') },
+    outwardIssue: { key: createdKeys.get('cr-seed-rollback') }
+  });
+  assert.equal(CURRENT, 'Radar Demo 2.8.0');
+});
+
+test('manifest.yml passes official @forge/manifest schema and matches SKILL.md tool catalog', async () => {
+  const result = await validateManifest(false, 'manifest.yml');
+  assert.equal(result.success, true, JSON.stringify(result.errors));
+  const typed = result.manifestObject.typedContent;
+  const mcpTools = typed.modules['rovo:mcp'][0].tools;
+  assert.equal(mcpTools.length, 6);
+  const actionKeys = new Set(typed.modules.action.map(a => a.key));
+  const skillDoc = await readFile('skills/change-radar/SKILL.md', 'utf8');
+  for (const toolKey of mcpTools) {
+    assert.ok(actionKeys.has(toolKey), `Missing action definition for MCP tool ${toolKey}`);
+    assert.ok(skillDoc.includes(`\`${toolKey}\``), `Missing SKILL.md entry for MCP tool ${toolKey}`);
+  }
 });

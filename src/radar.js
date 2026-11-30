@@ -3,15 +3,24 @@ import { repoPath, scoreChange } from './rules.js';
 
 const PAGE_ROWS = 30;
 
-function projectKey(project) {
-  const key = typeof project === 'string' ? project.trim().toUpperCase() : '';
+function projectKey(project, context) {
+  const explicit = typeof project === 'string' && project.trim() !== '' ? project : null;
+  const candidate = explicit ?? (typeof context?.jira?.projectKey === 'string' ? context.jira.projectKey : '');
+  const key = candidate.trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9_]{0,39}$/.test(key)) throw new Error('Enter a valid Jira project key.');
   return key;
 }
 
 function timestamp(value) {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value))
-    ? new Date(value).toISOString() : null;
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?:Z|[+-]00:00)$/.exec(value.trim());
+  if (!match) return null;
+  const ms = match[2] ? `.${match[2].slice(0, 3).padEnd(3, '0')}` : '.000';
+  const canonical = `${match[1]}${ms}Z`;
+  const parsed = Date.parse(canonical);
+  if (!Number.isFinite(parsed)) return null;
+  const iso = new Date(parsed).toISOString();
+  return iso === canonical ? iso : null;
 }
 
 function excerpt(value, max = 160) {
@@ -53,18 +62,26 @@ function issueRow(issue, rules) {
     type: fields.issuetype?.name ?? 'Other',
     priority: fields.priority?.name ?? null,
     assignee: fields.assignee?.displayName ?? null,
+    author: change?.author || null,
     mergeTime: change?.mergedAt ?? null,
+    lines: change?.lines ?? null,
+    paths: change?.paths ?? null,
+    pathsComplete: change?.pathsComplete ?? false,
+    demo: issue.properties?.[CHANGE_PROPERTY]?.demo === true,
     source: change?.source ?? null,
     risk: scoreChange(change, rules)
   };
 }
 
-function deployment(issue, environment) {
+function receiptRow(issue, expectedEnvironment = null) {
   const receipt = issue.properties?.[DEPLOY_PROPERTY];
   const deployedAt = timestamp(receipt?.deployedAt);
-  if (receipt?.schema !== 1 || receipt.environment !== environment || receipt.state !== 'successful' || !deployedAt) return null;
+  const env = typeof receipt?.environment === 'string' ? receipt.environment.trim().toLowerCase() : '';
+  const state = typeof receipt?.state === 'string' ? receipt.state.trim().toLowerCase() : '';
+  if (receipt?.schema !== 1 || !/^[a-z0-9][a-z0-9-]{0,29}$/.test(env) || !state || !deployedAt) return null;
+  if (expectedEnvironment && env !== expectedEnvironment) return null;
   return {
-    key: issue.key, href: '/browse/' + issue.key, deployedAt, environment,
+    key: issue.key, href: '/browse/' + issue.key, deployedAt, environment: env, state,
     source: sourceUrl(receipt.source), type: 'jira-deployment-receipt',
     release: excerpt(receipt.release) || null, demo: receipt.demo === true
   };
@@ -83,17 +100,23 @@ function blockers(issues, rows) {
     if (row.done) continue;
     const explicit = issue.fields?.labels?.includes('release-blocker');
     const previous = found.get(row.key)?.reasons ?? [];
-    found.set(row.key, { key: row.key, href: row.href, summary: row.summary, assignee: row.assignee, reasons: [explicit ? 'Tagged release-blocker' : 'Unfinished release issue', ...previous] });
+    found.set(row.key, {
+      key: row.key, href: row.href, summary: row.summary, status: row.status,
+      assignee: row.assignee,
+      reasons: [explicit ? 'Tagged release-blocker' : 'Unfinished release issue', ...previous]
+    });
     for (const link of issue.fields?.issuelinks ?? []) {
       const dependency = link.inwardIssue;
       if (!dependency?.key || link.type?.inward?.toLowerCase() !== 'is blocked by' || dependency.fields?.status?.statusCategory?.key === 'done') continue;
       const target = found.get(dependency.key) ?? {
         key: dependency.key, href: '/browse/' + dependency.key, summary: excerpt(dependency.fields?.summary),
-        assignee: null, reasons: []
+        status: dependency.fields?.status?.name ?? 'Unknown',
+        assignee: dependency.fields?.assignee?.displayName ?? null, reasons: []
       };
       const knownStatus = dependency.fields?.status?.statusCategory?.key;
-      target.reasons.push(knownStatus ? `Blocks ${row.key}` : `Linked blocker for ${row.key}; status unavailable`);
-      found.set(target.key, target);
+      const reason = knownStatus ? `Blocks ${row.key}` : `Linked blocker for ${row.key}; status unavailable`;
+      if (!target.reasons.includes(reason)) target.reasons.push(reason);
+      found.set(dependency.key, target);
     }
   }
   return [...found.values()].sort((a, b) => b.reasons.length - a.reasons.length || a.key.localeCompare(b.key));
@@ -108,13 +131,53 @@ function bounded(rows) {
   return { items: rows.slice(0, PAGE_ROWS), total: rows.length, omitted: Math.max(0, rows.length - PAGE_ROWS) };
 }
 
+function formatNotesMarkdown({ project, version, partial, sections, omitted, blockers: pending, risky }) {
+  const lines = [
+    `## Release Notes Draft — ${project} · ${version.name}`,
+    ''
+  ];
+  if (partial) {
+    lines.push('> Warning: Partial Jira scan (page limit reached). Verify remaining issues in Jira before publishing.', '');
+  }
+  if (sections.length === 0) {
+    lines.push('_No completed issues in this fix version yet._', '');
+  } else {
+    for (const section of sections) {
+      lines.push(`### ${section.type}`);
+      for (const entry of section.entries) {
+        lines.push(`- **${entry.key}** — ${entry.summary}`);
+      }
+      lines.push('');
+    }
+    if (omitted > 0) {
+      lines.push(`_Plus ${omitted} additional completed issue(s) omitted by display limit._`, '');
+    }
+  }
+  if (pending.total > 0) {
+    lines.push(`### Open Release Blockers (${pending.total} — Hold Before Shipping)`);
+    for (const item of pending.items) {
+      lines.push(`- **${item.key}** — ${item.summary} _(${item.reasons.join('; ')})_`);
+    }
+    lines.push('');
+  }
+  if (risky.total > 0) {
+    lines.push(`### Flagged Change Risks (${risky.total})`);
+    for (const item of risky.items) {
+      const details = item.risk.signals.map(signal => signal.detail).join(' | ');
+      lines.push(`- **${item.key}** (Score ${item.risk.score}) — ${details}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trimEnd();
+}
+
 export function createRadar(jira, loadRules) {
-  async function versions(project) {
-    return versionRows(await jira.versions(projectKey(project)));
+  async function versions(project, context) {
+    return versionRows(await jira.versions(projectKey(project, context)));
   }
 
-  async function release(project, versionInput) {
-    const key = projectKey(project);
+  async function release(project, versionInput, context) {
+    const key = projectKey(project, context);
     const version = typeof versionInput === 'string' ? versionInput.trim() : '';
     if (!version || version.length > 255) throw new Error('Enter a Jira version name or ID.');
     const available = await versions(key);
@@ -136,21 +199,86 @@ export function createRadar(jira, loadRules) {
     };
   }
 
-  async function changes({ project, environment }) {
-    const key = projectKey(project);
+  async function environments(projectInput, context) {
+    const input = typeof projectInput === 'object' && projectInput !== null ? projectInput : { project: projectInput, context };
+    const key = projectKey(input.project, input.context);
+    const receipts = await jira.search(`project = "${key}" AND labels = "${DEPLOY_LABEL}" ORDER BY created DESC`);
+    const now = new Date().toISOString();
+    const parsed = receipts.issues
+      .map(issue => receiptRow(issue))
+      .filter(item => item && item.deployedAt <= now)
+      .sort((a, b) => b.deployedAt.localeCompare(a.deployedAt) || a.key.localeCompare(b.key));
+
+    const names = new Set(['production', 'staging']);
+    for (const item of parsed) names.add(item.environment);
+
+    const hasSuccess = parsed.some(item => item.state === 'successful');
+    let rows = [];
+    let scanPartial = false;
+    if (hasSuccess) {
+      const [scan, rules] = await Promise.all([
+        jira.search(`project = "${key}" AND labels = "${CHANGE_LABEL}" ORDER BY updated DESC`),
+        loadRules()
+      ]);
+      rows = scan.issues.map(issue => issueRow(issue, rules));
+      scanPartial = scan.partial;
+    }
+
+    const rankEnv = env => (env === 'production' ? 0 : env === 'staging' ? 1 : 2);
+    const items = [...names]
+      .sort((a, b) => rankEnv(a) - rankEnv(b) || a.localeCompare(b))
+      .map(env => {
+        const envReceipts = parsed.filter(item => item.environment === env);
+        const baseline = envReceipts.find(item => item.state === 'successful') ?? null;
+        const ignoredFailed = envReceipts.filter(
+          item => item.state !== 'successful' && (!baseline || item.deployedAt > baseline.deployedAt)
+        );
+        const since = baseline
+          ? rows.filter(row => Boolean(row.mergeTime) && row.mergeTime > baseline.deployedAt && row.mergeTime <= now)
+          : [];
+        return {
+          environment: env,
+          status: baseline ? 'recorded-baseline' : 'no-baseline',
+          baseline,
+          latestFailed: ignoredFailed[0] ?? null,
+          ignoredFailedCount: ignoredFailed.length,
+          changesSinceCount: baseline ? since.length : null,
+          highRiskCount: baseline ? since.filter(row => row.risk.score >= 5).length : null,
+          maxRiskScore: baseline ? since.reduce((max, row) => Math.max(max, row.risk.score), 0) : null
+        };
+      });
+
+    return { project: key, partial: receipts.partial || scanPartial, environments: items };
+  }
+
+  async function changes(args = {}) {
+    const { project, environment, context } = args ?? {};
+    const key = projectKey(project, context);
     const env = typeof environment === 'string' ? environment.trim().toLowerCase() : '';
     if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(env)) throw new Error('Enter an environment slug such as production or staging.');
     const receipts = await jira.search(`project = "${key}" AND labels = "${DEPLOY_LABEL}" AND labels = "cr-env-${env}" ORDER BY created DESC`);
     const now = new Date().toISOString();
-    const baseline = receipts.issues.map(issue => deployment(issue, env)).filter(item => item && item.deployedAt <= now)
-      .sort((a, b) => b.deployedAt.localeCompare(a.deployedAt) || a.key.localeCompare(b.key))[0] ?? null;
-    const info = { project: key, environment: env, baseline, baselinePartial: receipts.partial };
-    if (!baseline) return { ...info, status: 'no-baseline', changes: bounded([]), unknownMergeTime: bounded([]), partial: receipts.partial };
+    const validReceipts = receipts.issues
+      .map(issue => receiptRow(issue, env))
+      .filter(item => item && item.deployedAt <= now)
+      .sort((a, b) => b.deployedAt.localeCompare(a.deployedAt) || a.key.localeCompare(b.key));
+    const baseline = validReceipts.find(item => item.state === 'successful') ?? null;
+    const ignoredFailed = validReceipts.filter(
+      item => item.state !== 'successful' && (!baseline || item.deployedAt > baseline.deployedAt)
+    );
+    const info = {
+      project: key, environment: env, baseline, baselinePartial: receipts.partial,
+      ignoredFailedDeployments: bounded(ignoredFailed)
+    };
+    if (!baseline) {
+      return { ...info, status: 'no-baseline', changes: bounded([]), unknownMergeTime: bounded([]), partial: receipts.partial };
+    }
     const [scan, rules] = await Promise.all([
       jira.search(`project = "${key}" AND labels = "${CHANGE_LABEL}" ORDER BY updated DESC`), loadRules()
     ]);
     const rows = scan.issues.map(issue => issueRow(issue, rules));
-    const since = rows.filter(row => row.mergeTime > baseline.deployedAt && row.mergeTime <= now)
+    const since = rows
+      .filter(row => Boolean(row.mergeTime) && row.mergeTime > baseline.deployedAt && row.mergeTime <= now)
       .sort((a, b) => b.mergeTime.localeCompare(a.mergeTime) || a.key.localeCompare(b.key));
     return {
       ...info, status: 'recorded-baseline', partial: scan.partial || receipts.partial,
@@ -158,8 +286,9 @@ export function createRadar(jira, loadRules) {
     };
   }
 
-  async function contacts({ project, path }) {
-    const key = projectKey(project);
+  async function contacts(args = {}) {
+    const { project, path, context } = args ?? {};
+    const key = projectKey(project, context);
     const target = repoPath(path);
     if (!target || /[*?]/.test(target)) throw new Error('Enter a repository-relative file or directory.');
     const scan = await jira.search(`project = "${key}" AND labels = "${CHANGE_LABEL}" ORDER BY updated DESC`);
@@ -182,29 +311,33 @@ export function createRadar(jira, loadRules) {
     return { project: key, path: target, partial: scan.partial, contacts: bounded(ranked), coverage: 'Recorded paths only. Suggested contacts come from change authors or Jira assignees.' };
   }
 
-  const getRelease = ({ project, version }) => release(project, version);
+  const getRelease = (args = {}) => {
+    const { project, version, context } = args ?? {};
+    return release(project, version, context);
+  };
 
   return {
-    versions, changes, contacts, release: getRelease,
-    async issues(args) {
+    versions, environments, changes, contacts, release: getRelease,
+    async issues(args = {}) {
       const { project, version, source, partial, issues, coverage } = await getRelease(args);
       return { project, version, source, partial, issues, coverage };
     },
-    async risk(args) {
+    async risk(args = {}) {
       const { project, version, source, partial, risky, coverage } = await getRelease(args);
       return { project, version, source, partial, risky, coverage };
     },
-    async blockers(args) {
+    async blockers(args = {}) {
       const { project, version, source, partial, blockers, coverage } = await getRelease(args);
       return { project, version, source, partial, blockers, coverage };
     },
-    async notes(args) {
+    async notes(args = {}) {
       const { project, version, partial, completed, blockers, risky, coverage } = await getRelease(args);
       const done = completed.items;
       const sections = [...new Set(done.map(row => row.type))].sort().map(type => ({
         type, entries: done.filter(row => row.type === type).map(({ key, href, summary }) => ({ key, href, summary }))
       }));
-      return { project, version, partial, draft: true, sections, omitted: completed.omitted, blockers, risky, coverage };
+      const markdown = formatNotesMarkdown({ project, version, partial, sections, omitted: completed.omitted, blockers, risky });
+      return { project, version, partial, draft: true, sections, markdown, omitted: completed.omitted, blockers, risky, coverage };
     }
   };
 }
