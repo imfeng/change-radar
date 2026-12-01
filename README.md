@@ -1,8 +1,12 @@
 # Change Radar
 
-Change Radar gives release engineers, code reviewers, and AI coding agents a shared, deterministic answer to four release questions: **what merged after the last successful deployment, did a later rollout fail, what is blocking or risky in the next Jira Fix Version, and who should review a changed path?**
+Built for **Codegeist 2026**, Change Radar gives release engineers, code reviewers, and AI coding agents a shared, deterministic answer to four release questions: **what merged after the last successful deployment, did a later rollout fail, what is blocking or risky in the next Jira Fix Version, and who should review a changed path?**
 
 Open **Change Radar** inside any Jira Software project for a 4-tab native UI Kit console (**Environment Drift**, **Release Readiness**, **Release Notes Draft**, and **Who to Ask**), configure installation-wide risk rules in **Jira Admin**, and query the exact same read-only backend from **Rovo Studio**, **Claude Code**, **Cursor**, or **Codex CLI** via `rovo:mcp`.
+
+## Demo and video
+
+[Video walkthrough script](VIDEO.md)
 
 ## How it works
 
@@ -70,3 +74,7 @@ In the Atlassian Developer Console, open **Change Radar → Distribution → Edi
 - [Rovo MCP](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/) · [Rovo Action](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/) · [Read Jira issues with a Rovo MCP tool](https://developer.atlassian.com/platform/forge/read-jira-issues-with-a-rovo-mcp-tool/) · [Forge manifest reference](https://developer.atlassian.com/platform/forge/manifest-reference/)
 - [Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/) · [Jira admin page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-admin-page/) · [UI Kit Tabs](https://developer.atlassian.com/platform/forge/ui-kit/components/tabs/) · [UI Kit DynamicTable](https://developer.atlassian.com/platform/forge/ui-kit/components/dynamic-table/) · [UI Kit CodeBlock](https://developer.atlassian.com/platform/forge/ui-kit/components/code-block/)
 - [Codegeist 2026 rules](https://codegeist2026.devpost.com/rules) · [Forge changelog](https://developer.atlassian.com/platform/forge/changelog/)
+
+## License
+
+[MIT License](LICENSE) © 2026 Abner Huang.
