@@ -52,7 +52,7 @@ The first command previews planned writes offline. `--apply` idempotently create
 ```bash
 node --version          # Node 24.22.1+ (or project-local .tools/node-v24.22.1-darwin-arm64/bin)
 npm ci
-npm test                # 19 offline unit, resolver, seeder & manifest parity tests
+npm test                # 20 offline unit, resolver, seeder & manifest parity tests
 npm run verify          # Offline @forge/manifest schema + @forge/lint (0 errors/0 warnings) + UI & Node bundlers
 npx forge --version     # Use npx forge so Foundry's `forge` binary on PATH cannot shadow Atlassian CLI
 ```

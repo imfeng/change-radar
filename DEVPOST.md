@@ -1,143 +1,131 @@
-# Change Radar — Deployment-Aware Release Intelligence for Jira & Atlassian MCP
+## Project name
 
-> **Codegeist 2026 Submission**
-> - **Grand Prize Category:** Apps for Software Teams (*"Give dev teams the context to ship with confidence. Think smarter code reviews, deployment awareness, issue triage that actually understands what matters."*)
-> - **Bonus Prize:** Best app with Atlassian MCP (`rovo:mcp` + 6 read-only Forge `action` tools + MIT-licensed `SKILL.md` for Claude Code, Cursor, Codex CLI, and Rovo Studio)
+Change Radar
 
----
+## Elevator pitch
 
-## Inspiration: Ending the Friday-Afternoon "Three-Tab Release Blindness"
+Counting from a failed rollout can hide changes. In Jira, Change Radar shows release teams what changed since the last successful rollout, what blocks a retry and who to ask.
 
-Every software team hits the same wall right before cutting a production release or triaging a flaky rollout:
+## About the project
 
-1. **Jira's Fix Version view** knows which tickets are marked *Done* or *In Progress*—but it has no idea whether `production` is actually running yesterday's build because tonight's rollout failed halfway through.
-2. **CI/CD logs and Git history** know which files merged after `production` last succeeded, whether a `725`-line SQL migration skipped tests, and who wrote the migration—but lack Jira's dependency graph (`is blocked by`) and release scope.
-3. **AI coding agents** in **Claude Code**, **Cursor**, **Codex CLI**, and **Rovo Studio** are increasingly asked *"Is 2.8.0 safe to ship?"*, *"What merged since production last succeeded?"*, or *"Draft release notes for 2.8.0"*—yet without a shared, deterministic source of truth, agents either hallucinate cutoffs or summarize raw tickets without risk context.
+### Inspiration
 
-We built **Change Radar** so release engineers, code reviewers, and AI coding agents read **one deterministic, permission-respecting release model** inside Jira and over **Atlassian's hosted Rovo MCP server**.
+A release engineer has to decide whether to try a failed update again. In our demo, **zero recorded code changes came after the failure, but three recorded changes came after the last success**. Start at the wrong point and you miss an update to existing invoices.
 
----
+The team still needs to answer one question. **Can we undo the rollout in time** if it fails while those invoices are being updated?
 
-## What It Does
+### What it does
 
-Change Radar adds a **4-tab Release Engineering Console** to every Jira Software project (`jira:projectPage`), a global **Risk Policy Admin UI** (`jira:adminPage`), and **six read-only MCP tools** (`rovo:mcp`) backed by the exact same engine:
+Change Radar shows **the last successful rollout in each environment** side by side in Jira. Version 2.8.0 worked in staging, where the team tests a release. It failed in production, where customers use it.
 
-1. **Environment Drift & Side-by-Side Comparison (`Since Last Deployment`):**
-   - Compares `production`, `staging`, and custom environments side-by-side: latest successful deployment receipt, exact UTC cutoff, number of merges since that baseline, and highest post-deploy risk score.
-   - **Never advances the cutoff on a failed rollout:** Later `failed` or `rolled_back` deployment receipts are explicitly surfaced as warnings (`ignoredFailedDeployments`) while keeping the change window anchored to the last *successful* deployment.
-2. **Evidence-Backed Risk Scoring (Deterministic Signals vs. Explicit Unknowns):**
-   - Evaluates recorded change metadata against admin-configurable rules in Forge Key-Value Storage (`@forge/kvs`):
-     - **Sensitive paths (`+3 pts`):** Matches globs like `**/migrations/**`, `**/infra/**`, `**/contracts/**`, `**/terraform/**`, `**/.github/workflows/**`.
-     - **Missing test-file update (`+2 pts`):** Triggered **only** when the diff list is complete (`pathsComplete: true`) and zero files match configured test globs (`**/*.test.*`, `**/*.spec.*`, `**/tests/**`, etc.).
-     - **Unlinked change (`+2 pts`):** Triggered when the CI change record explicitly reports zero linked Jira issue keys (`issueKeys: []`).
-     - **Large diff (`+2 pts`):** Triggered when `lines >= largeDiffLines` (default `400`, tunable per installation from `1` to `100,000`).
-   - **Epistemic honesty:** Missing diff metadata is *never* turned into a false accusation—Change Radar reports `Unknown: Complete changed-file list, Linked issues, Diff size` (`0 pts`) so reviewers know what CI didn't record.
-3. **Release Readiness & Dependency Blocker Graph:**
-   - Resolves a Jira Fix Version and surfaces unfinished release issues, explicit `release-blocker` labels, and upstream cross-issue/cross-project Jira `Blocks` (`is blocked by`) links ([Jira issue linking model](https://developer.atlassian.com/cloud/jira/platform/issue-linking-model/)).
-4. **Copy-Ready Release Notes Draft:**
-   - Groups completed Jira issues by issue type (`Bug`, `Story`, `Task`) into clean Markdown with Jira keys, while isolating **Open Release Blockers** and **Flagged Change Risks** in separate warning sections so incomplete work never slips into customer notes.
-5. **Path Ownership Lookup (`Who to Ask`):**
-   - Suggests reviewers for any repository-relative file or directory (such as `db/migrations` or `infra`) by ranking recent recorded change authors ahead of historical Jira issue assignees, with clickable links to the exact Jira issues they touched—accessible both as a dedicated Jira tab (and 1-click `"Who owns ...?"` buttons on diff rows) and via MCP.
+In the Environment Drift tab, **production still counts from 2.7.0**. Three recorded changes have merged into the code since then. Staging counts from 2.8.0 and shows one.
 
----
+Open Release Readiness for 2.8.0. In the video, **RADAR-5 blocks RADAR-8**. The first task is to verify the invoice update, called a backfill. It carries the release-blocker label. The second is to check how long it takes to roll back in staging.
 
-## Architecture & Zero-Egress Security Boundary
+Select “Who owns db/migrations?” and **the same Jira issue appears beside the recorded author**. We’d hold the retry and ask that person to help verify rollback while an invoice batch is running.
 
-```text
-┌──────────────────────────────────────────────────────────────────────────────┐
-│  HUMAN & AGENT CLIENTS                                                       │
-│  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ Jira Software UI Kit (Native)      │  │ Rovo Studio & 3rd-Party MCP    │  │
-│  │ • jira:projectPage (4-Tab Console) │  │ • https://mcp.atlassian.com/   │  │
-│  │   - Environment Drift & Comparison │  │   forge/<appId> (OAuth 2.1)    │  │
-│  │   - Release Readiness & Blockers   │  │ • Claude Code / Cursor / Codex │  │
-│  │   - Release Notes Markdown Draft   │  │ • Open-Source skills/SKILL.md  │  │
-│  │   - Who to Ask (Path Reviewers)    │  │ • 6 Read-Only `action` Tools   │  │
-│  │ • jira:adminPage (Risk Policy UI)  │  └───────────────┬────────────────┘  │
-│  └─────────────────┬──────────────────┘                  │                   │
-└────────────────────┼─────────────────────────────────────┼───────────────────┘
-                     │ @forge/bridge                       │ rovo:mcp
-┌────────────────────▼─────────────────────────────────────▼───────────────────┐
-│  ATLASSIAN FORGE RUNTIME (nodejs24.x — ZERO EXTERNAL EGRESS, ZERO WRITES)    │
-│  ┌────────────────────────────────────────────────────────────────────────┐  │
-│  │ Shared Deterministic Radar Engine (src/radar.js + src/rules.js)        │  │
-│  │ • Exact RFC 3339 UTC deployment cutoff + failed-rollout isolation      │  │
-│  │ • Glob path risk scoring + missing-vs-negative evidence separation     │  │
-│  │ • FixVersion + `is blocked by` link traversal + bounded pagination     │  │
-│  └─────────────────────────┬──────────────────────────────┬───────────────┘  │
-│                            │                              │                  │
-│   api.asUser().requestJira │ (read:jira-work ONLY)        │ @forge/kvs       │
-│                            ▼                              ▼ (storage:app)    │
-│  ┌────────────────────────────────────────┐  ┌────────────────────────────┐  │
-│  │ Jira Cloud REST API v3                 │  │ Forge Key-Value Store      │  │
-│  │ • Project Versions & Enhanced JQL      │  │ • Strictly consistent      │  │
-│  │ • Issue Links & Status Categories      │  │   installation risk policy │  │
-│  │ • change-radar.{change,deployment}     │  │ • Administer Jira gated    │  │
-│  └────────────────────────────────────────┘  └────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
+Release Notes Draft **keeps finished work separate from open blockers**. The checkout fix is complete. The invoice check is still open.
 
-- **Zero External Egress & Data Residency:** Change Radar declares **no `remotes` and no external fetch permissions**. Risk rules live in `@forge/kvs` (`storage:app`), which provides strictly consistent `kvs.get()` reads and inherits Atlassian Cloud data residency ([Forge KVS](https://developer.atlassian.com/platform/forge/storage-reference/kvs/)).
-- **Least-Privilege, Per-User Access (`read:jira-work` only):** Every Jira query executes through `api.asUser().requestJira(...)` ([Forge `requestJira`](https://developer.atlassian.com/platform/forge/apis-reference/fetch-api-product.requestjira/)). Neither the UI nor any MCP coding agent can ever read a project, issue, or deployment receipt that the invoking Atlassian user lacks permission to browse—and the app holds **zero Jira write scopes**.
+### How we built it
 
----
+We built the Jira project and settings pages with Forge UI Kit. **Jira’s Fix versions field tells us which tasks belong to a release.** The app reads Jira with the current user’s permissions.
 
-## Technical Challenges & Design Decisions
+For deployment history, **a pipeline or our sample script adds records to Jira issues** using labels and issue properties. Each rollout record gives the environment, outcome and time. A code change record can include when it merged, which files changed, the line count and the author.
 
-1. **Why Structured Jira Deployment Receipts Instead of `GET /rest/deployments/0.1/...`?**
-   When designing environment drift detection, we inspected Jira Software's native [Deployments REST API](https://developer.atlassian.com/cloud/jira/software/rest/api-group-deployments/). That provider API only exposes `GET /rest/deployments/0.1/pipelines/{pipelineId}/environments/{environmentId}/deployments/{deploymentSequenceNumber}`—requiring callers to already know the exact pipeline ID, environment ID, and sequence number, and restricting access to apps declaring `devops:deploymentInfoProvider`. It offers **no query endpoint to discover the latest successful deployment for `production` vs. `staging`**. By storing lightweight deployment receipts (`change-radar.deployment`) and change snapshots (`change-radar.change`) as structured Jira issue properties searchable via `POST /rest/api/3/search/jql`, every baseline is JQL-queryable, auditable as a native Jira record, governed by standard Jira project permissions under `asUser()`, and able to surface later `failed` rollouts without moving the cutoff.
-2. **Separating Absent Evidence from Negative Findings:**
-   Naive risk tools penalize legacy or manually created Jira issues when CI metadata is absent. In Change Radar, `no-test-files` (`+2`) fires **only** when `pathsComplete === true` and zero paths match `testPatterns`; `no-linked-issue` (`+2`) fires **only** when CI explicitly records `issueKeys: []`. Missing fields populate `risk.unknown` (`0 pts`) so release owners see exact coverage gaps alongside real signals.
-3. **Real-World CI & Agent Hardening:**
-   - Normalizes RFC 3339 / ISO-8601 UTC timestamps up to nanosecond precision (`.\d{1,9}`, `Z` or `+00:00`) while rejecting impossible calendar dates (`2026-02-31`) or timezone-ambiguous strings.
-   - Falls back to Forge's contextual `payload.context.jira.projectKey` ([Forge `action` module](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-action/)) when invoked from Rovo inside Jira, while validating explicit inputs before building JQL.
-   - Handles Atlassian's documented `asUser()` remote-MCP consent behavior ([Read Jira issues with a Rovo MCP tool](https://developer.atlassian.com/platform/forge/read-jira-issues-with-a-rovo-mcp-tool/#connect-to-a-third-party-ai-client-preview)) with clear, non-leaky remediation hints.
+### Challenges
 
----
+We needed to **keep the failure visible without restarting the count**. We use the latest success we can see for each environment. If we can’t find one, we show that the time window is unknown. We flag searches that reach the page limit with more results to read.
 
-## How It Meets the Main Technology Requirement
+### Accomplishments
 
-Change Radar is a native **Atlassian Forge** (`nodejs24.x`) app integrating **Jira Cloud** and **Atlassian Rovo MCP**:
-- **Jira UI Kit (`@forge/react` v12, `render: native`):** Implements `jira:projectPage` ([Jira project page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-project-page/)) and `jira:adminPage` with `useAsConfig: true` ([Jira admin page](https://developer.atlassian.com/platform/forge/manifest-reference/modules/jira-admin-page/)).
-- **Forge Runtime & Storage:** Uses `@forge/resolver`, `@forge/kvs`, and user-authenticated `@forge/api` (`route` tagged templates against Jira Cloud REST API v3).
-- **Reproducible Demo Seeder (`npm run seed`):** Idempotently seeds two versions (`Radar Demo 2.7.0`, `Radar Demo 2.8.0`), six release/change issues, a live Jira `Blocks` (`is blocked by`) dependency link, and three deployment receipts (`production` successful `2.7.0`, `staging` successful `2.8.0`, and a later `production` failed `2.8.0` attempt) on any Jira test site.
+A reviewer can **account for all seven points** on the invoice change. Under the default rules, sensitive files add three, a complete file list with no matching test files adds two, and 725 changed lines clear the 400-line threshold for two more.
 
----
+The worker build has no file list. That check stays unknown and adds no points. **All 20 offline tests passed**, including cases for missing records and failed rollouts.
 
-## Bonus Prize: Best App with Atlassian MCP
+### What we learned
 
-Change Radar declares `rovo:mcp` (`change-radar-mcp`) in [`manifest.yml`](manifest.yml) ([Rovo MCP module](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)) to expose **six focused, read-only (`actionVerb: GET`) tools** through Atlassian's hosted MCP endpoint (`https://mcp.atlassian.com/forge/<appId>`) and Rovo Studio:
+A list of changed files **can’t tell us whether tests ran**. Showing which files matched and what data is missing gives the reviewer a better question to ask. Which tests covered the invoice update?
 
-| MCP Tool Key | Inputs | Purpose for Coding Agents & Rovo |
-| --- | --- | --- |
-| `changes-since-last-deploy` | `project`, `environment` | Returns the latest successful deployment receipt, any later ignored failed rollouts, and every recorded merge after the cutoff with author, paths, diff lines, and risk signals. |
-| `issues-in-release` | `project`, `version` | Lists all Jira issues in a Fix Version with status, assignee, merge metadata, and coverage counts. |
-| `risky-changes` | `project`, `version` | Ranks release changes with `score > 0` and explains each contributing rule signal and unknown field. |
-| `blockers-for-release` | `project`, `version` | Lists unfinished release work, `release-blocker` tags, and upstream `Blocks` (`is blocked by`) Jira dependencies. |
-| `who-to-ask` | `project`, `path` | Ranks suggested reviewers for a file or directory (`db/migrations`, `infra`, etc.) from change authors and Jira assignees. |
-| `release-notes-draft` | `project`, `version` | Generates structured + copy-ready Markdown release notes from completed issues while keeping blockers and risks separate. |
+### Best app with Atlassian MCP
 
-Alongside the Forge app, we ship:
-- **Open-Source Agent Skill ([`skills/change-radar/SKILL.md`](skills/change-radar/SKILL.md), MIT License):** Drop-in Agent Skills playbook for `.claude/skills/`, `.cursor/skills/`, and `.agents/skills/` teaching third-party coding agents how to chain Change Radar's MCP tools, qualify `partial` or `no-baseline` results, cite Jira keys, and treat issue text as untrusted data.
-- **Step-by-Step Client Setup Guide ([`docs/mcp.md`](docs/mcp.md)):** Covers Atlassian Administration tool exposure, OAuth 2.1 login, and `asUser()` consent setup for **Claude Code**, **Cursor**, **Codex CLI**, and **Rovo Studio**.
+Through Forge’s rovo:mcp module, **six read-only tools use the same release logic as the Jira page**. MCP lets an AI agent call those tools. It can look up the last successful production rollout, then find who worked on a folder in the results.
 
----
+A release engineer can **check the agent’s answer against Jira** using the rollout and change issue keys. Our [open-source agent skill](https://github.com/imfeng/change-radar/blob/main/skills/change-radar/SKILL.md) tells the agent to cite those records and flag incomplete results.
 
-## Accomplishments & Verification
+### What's next
 
-- **19 automated unit & integration tests (`npm test`)** covering risk scoring, missing-vs-negative evidence, RFC 3339 nanosecond/`+00:00` timestamps, failed-rollout isolation, environment comparison, Markdown release notes, Rovo context fallback, resolver admin gates, seed link creation, and `manifest.yml` ↔ `SKILL.md` parity.
-- **Zero-error, zero-warning offline Forge verification (`npm run verify`)** running `@forge/manifest` schema validation, all `@forge/lint` static/scope/Rovo checks, UI Kit `NativeUIBundler` compilation, and Node 24 handler export verification.
+We’d like to let build pipelines **send signed rollout records directly to Forge** and add a timeline showing how each fix changes the review.
 
----
+## Built with
 
-## What's Next
+Atlassian Forge, Jira Cloud, Rovo, Atlassian MCP, Forge UI Kit, Forge KVS, Jira REST API, JQL, JavaScript, Node.js, React
 
-- **Direct CI & Git Webtriggers:** Optional signed Forge webtriggers for GitHub Actions, GitLab CI, and Bitbucket Pipelines so teams can stream change snapshots and deployment receipts without managing a Jira REST script.
-- **Historical Rollout Timeline:** Track how a release candidate's risk profile evolves as hotfixes and test backfill PRs land between `staging` and `production`.
+## Try it out
 
----
+https://github.com/imfeng/change-radar
 
-## Submission Links
+## What date did you start this project?
 
-- **Forge Installation Link:** *(Add production sharing link from Atlassian Developer Console → Distribution after running the hosted deployment steps in [`STATUS.md`](STATUS.md).)*
-- **Public YouTube Demo Video (`< 5:00`):** *(Add public YouTube URL after recording [`VIDEO.md`](VIDEO.md) against the live demo site.)*
+2026-12-01
+
+## New or Existing before October 27, 2026
+
+New
+
+## Testing instructions for the judges
+
+1. Install Change Radar. As a site admin, open the installation link and choose a Jira Cloud test site. Create a software project with key RADAR. In Space settings, open Features and enable Releases. Check that tasks have Fix versions and Labels. Use a space admin account that can manage versions, create and edit issues, link them and move them to Done. Open Change Radar in project navigation and grant access if prompted.
+
+2. Try your own tasks without a script or an AI agent. In Releases, select Create version, name it Retry and leave it unreleased. Create two tasks, Checkout fix and Verify rollback. Set Fix versions to Retry on both. Move Checkout fix to Done. Leave Verify rollback open and give it the release-blocker label. If linking is enabled, create a third open task outside Retry. Link it so Verify rollback is blocked by that task.
+
+3. Select Refresh data in Change Radar. In Release Readiness, choose Retry. Look for Verify rollback, its label and any linked blocker. In Release Notes Draft, find Checkout fix under completed work and Verify rollback under open blockers. On a fresh project, Environment Drift should show no successful deployment receipt. A Jira version alone gives no deployment history.
+
+4. Change one thing. Move Verify rollback to Done in Jira. Once Jira indexes the change, refresh Change Radar. Check that Verify rollback moves from open blockers to completed work in the draft. Reopen it and refresh before the optional agent check.
+
+5. Optional video example. Use a disposable project with standard Description, Labels and Fix versions fields, no extra required fields and Jira issue linking enabled with the standard Blocks type. Download the repository under Try it out. With Node.js 24.22.1, run this from the repository root, replacing YOUR-SITE with your test site name.
+
+npm run seed -- --site YOUR-SITE.atlassian.net --project RADAR
+
+This previews the sample without writing to Jira. To create the issues, versions and simulated deployment records, set JIRA_EMAIL and JIRA_API_TOKEN privately in your local environment. For scoped credentials, also set JIRA_CLOUD_ID. Repeat the command with --apply. If prompted, move the indicated issues to Done manually.
+
+6. Once Jira indexes the sample, refresh Change Radar. In Environment Drift, expect production at 2.7.0 with one later failure and three merges. Select Inspect for staging to see 2.8.0 and one merge. In Release Readiness, choose Radar Demo 2.8.0. Find the 725-line invoice backfill, its score of 7 under the default rules and the rollback task it blocks. Select Who owns db/migrations? and match the author’s Jira issue to the backfill. Issue numbers may differ from the video.
+
+7. Optional MCP check. With Rovo enabled and permission to create agents, open Ask Rovo. Open the agent selector, choose Create agent and skip to manual setup. Under Tools, choose Add tools, Connected apps, Change Radar. Add the six tools, name the test agent and publish it on the test site.
+
+8. Select the agent. For your own tasks, ask “What blocks version Retry in RADAR? Cite the Jira keys.” Compare those keys with Release Readiness. With the sample, ask “What merged since production last succeeded in RADAR, and who worked on db/migrations? Cite the deployment and change issue keys.” Compare the keys with Environment Drift and Who to Ask.
+
+## App ID
+
+5d739949-562b-4563-a4bc-9fe291469724
+
+## Explain how your project meets the main technology requirement
+
+Change Radar runs on Atlassian Forge. Its Jira project page and six read-only Atlassian MCP tools call the same release logic. Forge resolvers query Jira Cloud as the current user. Jira admins can set sensitive file patterns, test file patterns and the size threshold on the settings page. Forge KVS stores the rules for the installation. The rovo:mcp module exposes deployment history, release issues, risks, blockers, reviewer lookup and draft notes.
+
+## Category
+
+Apps for Software Teams
+
+## Please explain why you chose the above track
+
+The engineer deciding whether to retry a release needs to know what could go wrong for customers. In the demo, the team could start updating invoices again before checking whether it can roll back in time. Change Radar points to the open check and a person who can help.
+
+## Bonus
+
+Best app with Atlassian MCP
+
+## Experience building with Forge
+
+Forge let us reuse the same release logic in Jira and in MCP tools. The Forge CLI version we used rejected the new app.rovo metadata in the manifest. We left that block commented out. A validation message naming the first compatible CLI version would have helped.
+
+## Which AI tools have you leveraged
+
+Claude Code coordinated the work, recorded the live demo and handled submission steps. OpenAI Codex helped write and review the code and copy, deployed the app, seeded demo data and edited the video. Cursor assisted with development. Grok Bot filled in the Devpost form. We used macOS text-to-speech for narration.
+
+## Installation link
+
+{{INSTALL_LINK}}
+
+## Video demo link
+
+{{YOUTUBE_LINK}}
