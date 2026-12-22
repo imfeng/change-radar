@@ -103,6 +103,17 @@ test('empty deployment baseline avoids guessing and does not fetch the change in
   assert.equal(searches.length, 1);
 });
 
+test('empty deployment view keeps the title and guides users to release review and sample data', async () => {
+  const jsx = await readFile(new URL('../src/frontend/project.jsx', import.meta.url), 'utf8');
+  const emptyState = jsx.match(/<SectionMessage appearance="information" title=\{`No successful deployment receipt for "\$\{data\.environment\}"`\}>\s*([\s\S]*?)<\/SectionMessage>/);
+  assert.ok(emptyState, 'Expected the no-successful-deployment message');
+  const messages = Array.from(emptyState[1].matchAll(/<Text>\s*([\s\S]*?)\s*<\/Text>/g), match => match[1].replace(/\s+/g, ' '));
+  assert.deepEqual(messages, [
+    'Open Release Readiness and choose a Jira version to see blockers. Release Notes Draft groups completed work separately.',
+    'To compare rollouts, record deployments and code changes in Jira. For sample data, follow the README in a disposable project.'
+  ]);
+});
+
 test('release joins Jira version, configurable risks, unfinished work, linked blockers and draft notes', async () => {
   const flagged = issue('RADAR-2', {
     labels: ['release-blocker'], change: { schema: 1, paths: ['app/critical.js'], pathsComplete: true, issueKeys: [], lines: 111 }

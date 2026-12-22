@@ -226,10 +226,10 @@ function DeploymentView({ result, onAskPath }) {
     </> : <SectionMessage appearance="information" title={`No successful deployment receipt for "${data.environment}"`}>
       <Stack space="space.050">
         <Text>
-          Record a successful deployment receipt (`change-radar.deployment` issue property + `change-radar-deploy` label) from CI to compute exact post-deploy change windows, or run `npm run seed` on a demo project.
+          Open Release Readiness and choose a Jira version to see blockers. Release Notes Draft groups completed work separately.
         </Text>
         <Text>
-          Standard Jira Fix Version tracking, dependency blocker analysis, and release-notes drafting already work immediately in the Release Readiness and Release Notes tabs.
+          To compare rollouts, record deployments and code changes in Jira. For sample data, follow the README in a disposable project.
         </Text>
       </Stack>
     </SectionMessage>}
