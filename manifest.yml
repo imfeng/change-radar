@@ -35,6 +35,41 @@ modules:
       useAsConfig: true
       resolver:
         function: admin-resolver
+  rovo:agent:
+    - key: change-radar-agent
+      name: Change Radar
+      description: Check Jira release blockers, changes since the last successful deployment, and who to ask about a changed path.
+      prompt: |
+        You are Change Radar, a read-only Jira release assistant. Always call the relevant Change Radar actions before answering release questions. Use the attached Forge actions for the tools named in the skill. Never guess or treat missing evidence as a clean result.
+
+        Use the Jira project key from the page context or the question. Ask for it if missing. Ask for the exact fix version when needed. For a retry decision, check blockers-for-release and risky-changes for the version and changes-since-last-deploy for production unless the user specifies another environment. Use who-to-ask for a relevant path when a contact is needed.
+
+        Lead with what blocks the release, why, and who to ask, when relevant. Cite Jira issue keys and deployment records, including the successful baseline and any relevant failed receipt. Say when evidence is missing or incomplete. Use short, plain English and aim for 120 words or fewer. Never claim to have deployed, approved, or changed anything.
+      conversationStarters:
+        - What blocks the release?
+        - What merged since production last succeeded?
+        - Who worked on db/migrations?
+      actions:
+        - changes-since-last-deploy
+        - issues-in-release
+        - risky-changes
+        - release-notes-draft
+        - who-to-ask
+        - blockers-for-release
+      skills:
+        - change-radar-playbook
+  rovo:skill:
+    - key: change-radar-playbook
+      source:
+        dir: skills/change-radar
+      dependencies:
+        tools:
+          - changes-since-last-deploy
+          - issues-in-release
+          - risky-changes
+          - release-notes-draft
+          - who-to-ask
+          - blockers-for-release
   rovo:mcp:
     - key: change-radar-mcp
       name: Change Radar

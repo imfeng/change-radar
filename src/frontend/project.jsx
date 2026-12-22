@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box, Button, ButtonGroup, Code, CodeBlock, DynamicTable, Heading, Inline,
   Label, Link, Lozenge, SectionMessage, Select, Spinner, Stack, Tab, TabList,
-  TabPanel, Tabs, Text, Textfield
+  TabPanel, Tabs, Text, Textfield, useProductContext
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, rovo } from '@forge/bridge';
 
 function useRadarQuery(name, payload, enabled, revision) {
   const serialized = JSON.stringify(payload ?? {});
@@ -360,10 +360,13 @@ function ContactsView({ result }) {
 }
 
 function App() {
+  const context = useProductContext();
   const [activeTab, setActiveTab] = useState(0);
   const [revision, setRevision] = useState(0);
   const [versions, setVersions] = useState({ loading: true });
   const [version, setVersion] = useState(null);
+  const [openingRovo, setOpeningRovo] = useState(false);
+  const [rovoError, setRovoError] = useState('');
   const [envInput, setEnvInput] = useState('production');
   const [environment, setEnvironment] = useState('production');
   const [pathInput, setPathInput] = useState('db/migrations');
@@ -382,12 +385,35 @@ function App() {
         .sort((a, b) => Number(a.released) - Number(b.released))
         .map(item => ({
           label: `${item.name} (${item.released ? 'Released' : 'Unreleased'})`,
+          name: item.name,
           value: item.id
         }));
       setVersions({ options });
       setVersion(current => current ?? options[0] ?? null);
     }, error => setVersions({ error: error.message }));
   }, [revision]);
+
+  async function openRovoAgent() {
+    setRovoError('');
+    setOpeningRovo(true);
+    try {
+      if (!(await rovo.isEnabled())) {
+        setRovoError('Rovo Chat is unavailable on this Jira site.');
+        return;
+      }
+      const projectKey = context?.extension?.project?.key;
+      const project = projectKey ? `in ${projectKey}` : 'in this Jira project';
+      const versionName = versions.options?.find(option => option.value === version?.value)?.name;
+      const prompt = versionName
+        ? `Can we retry release ${versionName} ${project}? What blocks it, what changed since production last succeeded, and who should we ask? Cite the Jira keys.`
+        : `What changed since production last succeeded ${project}? Ask me which Jira version to check for blockers. Cite the Jira keys.`;
+      await rovo.open({ type: 'forge', agentKey: 'change-radar-agent', agentName: 'Change Radar', prompt });
+    } catch {
+      setRovoError('Could not open Rovo Chat. Try again.');
+    } finally {
+      setOpeningRovo(false);
+    }
+  }
 
   function selectEnvironment(slug) {
     const clean = slug.trim().toLowerCase();
@@ -409,9 +435,13 @@ function App() {
     <Stack space="space.100">
       <Inline space="space.150" alignBlock="center" shouldWrap>
         <Heading size="large">Change Radar</Heading>
+        <Button appearance="primary" isDisabled={!context || openingRovo} onClick={openRovoAgent}>
+          Ask Change Radar AI
+        </Button>
         <Lozenge appearance="inprogress">Jira + Atlassian MCP</Lozenge>
         <Button appearance="subtle" onClick={() => setRevision(r => r + 1)}>Refresh data</Button>
       </Inline>
+      {rovoError && <SectionMessage appearance="warning" title={rovoError} />}
       <Text>
         Compare environment deployment baselines, inspect evidence-backed release risk and blockers, draft release notes, and find code-path reviewers—using the exact same read-only logic exposed to Rovo Studio and external MCP coding agents.
       </Text>

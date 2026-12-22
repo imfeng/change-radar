@@ -4,6 +4,8 @@ Built for **Codegeist 2026**, Change Radar gives release engineers, code reviewe
 
 Open **Change Radar** inside any Jira Software project for a 4-tab native UI Kit console (**Environment Drift**, **Release Readiness**, **Release Notes Draft**, and **Who to Ask**), configure installation-wide risk rules in **Jira Admin**, and query the exact same read-only backend from **Rovo Studio**, **Claude Code**, **Cursor**, or **Codex CLI** via `rovo:mcp`.
 
+On a Jira site with Rovo enabled, click **Ask Change Radar AI** to open the built-in agent with your project key and selected fix version. Ask about release blockers, changes since the last successful production deployment, or who worked on a path, and the agent will cite Jira evidence from Change Radar's read-only actions.
+
 ## Demo and video
 
 [Video walkthrough script](VIDEO.md)
@@ -52,7 +54,7 @@ The first command previews planned writes offline. `--apply` idempotently create
 ```bash
 node --version          # Node 24.22.1+ (or project-local .tools/node-v24.22.1-darwin-arm64/bin)
 npm ci
-npm test                # 20 offline unit, resolver, seeder & manifest parity tests
+npm test                # 21 offline unit, resolver, seeder & manifest parity tests
 npm run verify          # Offline @forge/manifest schema + @forge/lint (0 errors/0 warnings) + UI & Node bundlers
 npx forge --version     # Use npx forge so Foundry's `forge` binary on PATH cannot shadow Atlassian CLI
 ```

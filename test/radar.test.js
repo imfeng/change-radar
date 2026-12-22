@@ -409,3 +409,13 @@ test('manifest.yml passes official @forge/manifest schema and matches SKILL.md t
     assert.ok(skillDoc.includes(`\`${toolKey}\``), `Missing SKILL.md entry for MCP tool ${toolKey}`);
   }
 });
+
+test('the built-in Rovo agent references all six existing manifest actions', async () => {
+  const result = await validateManifest(false, 'manifest.yml');
+  assert.equal(result.success, true, JSON.stringify(result.errors));
+  const modules = result.manifestObject.typedContent.modules;
+  const [agent] = modules['rovo:agent'];
+  const actionKeys = modules.action.map(action => action.key);
+  assert.equal(agent.actions.length, 6);
+  assert.deepEqual([...agent.actions].sort(), actionKeys.sort());
+});
