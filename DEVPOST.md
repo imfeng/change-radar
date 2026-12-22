@@ -120,7 +120,7 @@ We reused the same release logic in Jira and MCP. Our Forge CLI rejected app.rov
 
 ## Which AI tools have you leveraged
 
-Claude Code coordinated the work, recorded the live demo and handled submission steps. OpenAI Codex helped write and review the code and copy, deployed the app, seeded demo data and edited the video. Cursor assisted with development. Grok Bot filled in the Devpost form. We used ElevenLabs text-to-speech for narration.
+Claude Code coordinated the work, made the gallery images, recorded the live demo and handled submission steps. OpenAI Codex helped write and review the code and copy, deployed the app, seeded demo data and edited the video. Cursor assisted with development. Grok Bot filled in the Devpost form. We used ElevenLabs text-to-speech for narration.
 
 ## Installation link
 
