@@ -2,24 +2,118 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Box, Button, ButtonGroup, Code, CodeBlock, DynamicTable, Heading, Inline,
   Label, Link, Lozenge, SectionMessage, Select, Spinner, Stack, Tab, TabList,
-  TabPanel, Tabs, Text, Textfield, useProductContext
+  TabPanel, Tabs, Text, Textfield, useProductContext, xcss
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
 
 function useRadarQuery(name, payload, enabled, revision) {
   const serialized = JSON.stringify(payload ?? {});
-  const [result, setResult] = useState({ loading: Boolean(enabled) });
+  const [result, setResult] = useState({});
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    setResult({ loading: true });
     invoke(name, JSON.parse(serialized)).then(
-      data => { if (active) setResult({ data }); },
-      error => { if (active) setResult({ error: error.message }); }
+      data => { if (active) setResult({ data, serialized, revision }); },
+      error => { if (active) setResult({ error: error.message, serialized, revision }); }
     );
     return () => { active = false; };
   }, [name, serialized, enabled, revision]);
-  return result;
+  if (!enabled) return {};
+  return result.serialized === serialized && result.revision === revision ? result : { loading: true };
+}
+
+const dateFormat = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'
+});
+
+function readableTime(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? `${dateFormat.format(time)} UTC` : 'Time unknown';
+}
+
+const bannerStyle = xcss({ borderRadius: 'radius.large' });
+const factStyle = xcss({
+  flexGrow: 1, width: '0', minWidth: '168px', borderRadius: 'radius.medium',
+  borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width'
+});
+
+function Fact({ label, value, note }) {
+  return <Box padding="space.200" xcss={factStyle}>
+    <Stack space="space.075">
+      <Text color="color.text.subtle" weight="medium">{label}</Text>
+      <Heading size="medium">{value}</Heading>
+      {note && <Text size="small" color="color.text.subtle">{note}</Text>}
+    </Stack>
+  </Box>;
+}
+
+function releaseAnswer(data, deploy, versions, loading, error) {
+  const total = data?.blockers.total;
+  const lastAttempt = deploy?.ignoredFailedDeployments.items[0];
+  if (total > 0) {
+    const retry = lastAttempt && lastAttempt.release === data.version.name && ['failed', 'rolled_back'].includes(lastAttempt.state);
+    const action = data.version.released ? 'Review the release' : retry ? 'Hold the retry' : 'Hold the release';
+    const count = data.partial ? `at least ${total}` : total;
+    const unknown = data.blockers.items.some(item => item.status === 'Unknown');
+    const noun = unknown ? (total === 1 ? 'item to check' : 'items to check') : (total === 1 ? 'open blocker' : 'open blockers');
+    return { title: `${action} · ${count} ${noun}`, color: data.version.released ? 'color.background.warning' : 'color.background.danger' };
+  }
+  const check = title => ({ title, color: 'color.background.warning' });
+  if (loading) return { title: 'Checking Jira…', color: 'color.background.information' };
+  if (error) return check('Could not load all Jira records');
+  if (!versions.options?.length) return check('No Jira versions recorded');
+  if (!data) return check('Choose a Jira version to check blockers');
+  if (data.partial || deploy?.partial) return check('Check the remaining Jira records');
+  if (!data.coverage.scanned) return check('No issues recorded for this version');
+  if (!deploy?.baseline) return check('No successful deployment recorded');
+  if (lastAttempt) return check('Check the latest rollout before retrying');
+  if (data.risky.total) return check('Review the flagged changes');
+  if (data.coverage.incompleteRiskEvidence || deploy.unknownMergeTime.total) return check('Some change details are missing');
+  return { title: 'No open blockers found in Jira', color: 'color.background.information' };
+}
+
+function ReleaseSummary({ version, versions, release, environment, deployment, children }) {
+  const data = version && !versions.error && !versions.loading ? release.data : null;
+  const deploy = deployment.data;
+  const loading = versions.loading || release.loading || deployment.loading;
+  const error = versions.error || release.error || deployment.error;
+  const blocker = data?.blockers.items[0];
+  const focus = blocker || data?.risky.items[0];
+  const change = focus && [...data.risky.items, ...data.issues.items].find(row => row.key === focus.key);
+  const contact = change?.author || focus?.assignee;
+  const baseline = deploy?.baseline;
+  const merges = deploy?.changes.total;
+  const latest = deploy?.ignoredFailedDeployments.items[0];
+  const pending = deployment.loading ? 'Checking…' : 'Unknown';
+  const { title, color } = releaseAnswer(data, deploy, versions, loading, error);
+
+  return <Stack space="space.150">
+    <Box backgroundColor={color} padding="space.250" xcss={bannerStyle} role="status">
+      <Inline alignBlock="center" spread="space-between" space="space.200" shouldWrap>
+        <Box xcss={xcss({ flexGrow: 1, width: '0', minWidth: '260px' })}>
+          <Stack space="space.100">
+            <Text weight="medium">{['Change Radar', environment, version?.name].filter(Boolean).join(' · ')}</Text>
+            <Heading size="xlarge">{title}</Heading>
+            {focus && <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Link href={focus.href}>{focus.key}</Link>
+              <Text maxLines={1}>{focus.summary}</Text>
+            </Inline>}
+          </Stack>
+        </Box>
+        {children}
+      </Inline>
+    </Box>
+    <Inline space="space.150" alignBlock="stretch" shouldWrap>
+      <Fact label={deploy?.baselinePartial ? 'Recorded success' : 'Last success'}
+        value={baseline ? baseline.release || baseline.key : deploy ? 'None recorded' : pending}
+        note={latest ? `${latest.release || latest.key} · ${latest.state.replaceAll('_', ' ')}` : null} />
+      <Fact label="Changes since then"
+        value={baseline ? `${merges} recorded ${merges === 1 ? 'merge' : 'merges'}` : pending}
+        note={deploy?.partial ? 'Partial Jira records' : deploy?.unknownMergeTime.total ? 'Some merge times are unknown' : null} />
+      <Fact label="Who to ask" value={contact || (versions.loading || release.loading ? 'Checking…' : data ? 'No contact recorded' : 'Unknown')}
+        note={contact ? `${change?.author ? 'Change author' : 'Assignee'} · ${focus.key}` : null} />
+    </Inline>
+  </Stack>;
 }
 
 function parentDirOrFile(filePath) {
@@ -58,7 +152,7 @@ function IssueTable({ rows, emptyMessage, onAskPath }) {
                 {(issue.author || issue.mergeTime || issue.source) && (
                   <Inline space="space.100" alignBlock="center" shouldWrap>
                     {issue.author && <Text>Author: {issue.author}</Text>}
-                    {issue.mergeTime && <Text>Merged: {issue.mergeTime}</Text>}
+                    {issue.mergeTime && <Text>Merged: {readableTime(issue.mergeTime)}</Text>}
                     {issue.source && <Link href={issue.source} openNewTab>CI run</Link>}
                   </Inline>
                 )}
@@ -138,7 +232,7 @@ function EnvironmentComparison({ result, activeEnv, onSelectEnv }) {
                 <Lozenge appearance="success">{item.baseline.release ?? 'Successful'}</Lozenge>
                 <Link href={item.baseline.href}>{item.baseline.key}</Link>
               </Inline>
-              <Text>{item.baseline.deployedAt}</Text>
+              <Text>{readableTime(item.baseline.deployedAt)}</Text>
             </Stack> : <Lozenge>No successful baseline</Lozenge>
           },
           {
@@ -148,7 +242,7 @@ function EnvironmentComparison({ result, activeEnv, onSelectEnv }) {
                 <Lozenge appearance="removed">{item.ignoredFailedCount} ignored ({item.latestFailed.state})</Lozenge>
                 <Link href={item.latestFailed.href}>{item.latestFailed.key}</Link>
               </Inline>
-              <Text>{item.latestFailed.release ?? item.environment} · {item.latestFailed.deployedAt}</Text>
+              <Text>{item.latestFailed.release ?? item.environment} · {readableTime(item.latestFailed.deployedAt)}</Text>
             </Stack> : <Text>None after cutoff</Text>
           },
           {
@@ -200,7 +294,7 @@ function DeploymentView({ result, onAskPath }) {
             <Inline key={item.key} space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance="removed">{item.state}</Lozenge>
               <Link href={item.href}>{item.key}</Link>
-              <Text>{item.release ?? item.environment} · {item.deployedAt}</Text>
+              <Text>{item.release ?? item.environment} · {readableTime(item.deployedAt)}</Text>
               {item.source && <Link href={item.source} openNewTab>CI run</Link>}
             </Inline>
           ))}
@@ -212,7 +306,7 @@ function DeploymentView({ result, onAskPath }) {
         <Lozenge appearance="success">Baseline receipt</Lozenge>
         {baseline.demo && <Lozenge>Demo data</Lozenge>}
         <Link href={baseline.href}>{baseline.key}</Link>
-        <Text>{baseline.release ?? baseline.environment} · {baseline.deployedAt}</Text>
+        <Text>{baseline.release ?? baseline.environment} · {readableTime(baseline.deployedAt)}</Text>
         {baseline.source && <Link href={baseline.source} openNewTab>Deployment run</Link>}
       </Inline>
       <IssueTable
@@ -256,7 +350,7 @@ function ReleaseView({ result, onAskPath }) {
       <Text>{data.coverage.incompleteRiskEvidence} with incomplete diff/link evidence</Text>
     </Inline>
     <SectionMessage
-      appearance={data.blockers.total ? 'warning' : 'success'}
+      appearance={data.blockers.total ? 'error' : 'information'}
       title={data.blockers.total ? `${data.blockers.total} item(s) need release attention` : 'No open blockers in the scanned issues'}
     >
       <Stack space="space.100">
@@ -339,7 +433,7 @@ function ContactsView({ result }) {
               key: `${person.name}-activity`,
               content: <Stack space="space.050">
                 <Text>{person.matches} matching change(s)</Text>
-                <Text>{person.latestMerge ?? 'Merge timestamp unknown'}</Text>
+                <Text>{person.latestMerge ? readableTime(person.latestMerge) : 'Merge timestamp unknown'}</Text>
               </Stack>
             },
             {
@@ -362,6 +456,7 @@ function ContactsView({ result }) {
 function App() {
   const context = useProductContext();
   const [activeTab, setActiveTab] = useState(0);
+  const [showDetails, setShowDetails] = useState(false);
   const [revision, setRevision] = useState(0);
   const [versions, setVersions] = useState({ loading: true });
   const [version, setVersion] = useState(null);
@@ -380,7 +475,10 @@ function App() {
   const contacts = useRadarQuery('contacts', { path: targetPath }, Boolean(targetPath), revision);
 
   useEffect(() => {
+    let active = true;
+    setVersions({ loading: true });
     invoke('versions').then(items => {
+      if (!active) return;
       const options = [...items]
         .sort((a, b) => Number(a.released) - Number(b.released))
         .map(item => ({
@@ -389,8 +487,9 @@ function App() {
           value: item.id
         }));
       setVersions({ options });
-      setVersion(current => current ?? options[0] ?? null);
-    }, error => setVersions({ error: error.message }));
+      setVersion(current => options.find(item => item.value === current?.value) ?? options[0] ?? null);
+    }, error => { if (active) setVersions({ error: error.message }); });
+    return () => { active = false; };
   }, [revision]);
 
   async function openRovoAgent() {
@@ -405,8 +504,8 @@ function App() {
       const project = projectKey ? `in ${projectKey}` : 'in this Jira project';
       const versionName = versions.options?.find(option => option.value === version?.value)?.name;
       const prompt = versionName
-        ? `Can we retry release ${versionName} ${project}? What blocks it, what changed since production last succeeded, and who should we ask? Cite the Jira keys.`
-        : `What changed since production last succeeded ${project}? Ask me which Jira version to check for blockers. Cite the Jira keys.`;
+        ? `Can we retry release ${versionName} ${project}? What blocks it, what changed since ${environment} last succeeded, and who should we ask? Cite the Jira keys.`
+        : `What changed since ${environment} last succeeded ${project}? Ask me which Jira version to check for blockers. Cite the Jira keys.`;
       await rovo.open({ type: 'forge', agentKey: 'change-radar-agent', agentName: 'Change Radar', prompt });
     } catch {
       setRovoError('Could not open Rovo Chat. Try again.');
@@ -431,31 +530,22 @@ function App() {
 
   const discoveredEnvs = envOverview.data?.environments?.map(item => item.environment) ?? ['production', 'staging'];
 
-  return <Stack space="space.250">
-    <Stack space="space.100">
-      <Inline space="space.150" alignBlock="center" shouldWrap>
-        <Heading size="large">Change Radar</Heading>
+  return <Stack space="space.150">
+    <ReleaseSummary version={version} versions={versions} release={release} environment={environment} deployment={deployment}>
+      <Stack space="space.075" alignInline="center">
         <Button appearance="primary" isDisabled={!context || openingRovo} onClick={openRovoAgent}>
           Ask Change Radar AI
         </Button>
-        <Lozenge appearance="inprogress">Jira + Atlassian MCP</Lozenge>
-        <Button appearance="subtle" onClick={() => setRevision(r => r + 1)}>Refresh data</Button>
-      </Inline>
-      {rovoError && <SectionMessage appearance="warning" title={rovoError} />}
-      <Text>
-        Compare environment deployment baselines, inspect evidence-backed release risk and blockers, draft release notes, and find code-path reviewers—using the exact same read-only logic exposed to Rovo Studio and external MCP coding agents.
-      </Text>
-      {rulesQuery.data && (
-        <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Lozenge>Policy: large diff &gt;= {rulesQuery.data.largeDiffLines} lines (+2)</Lozenge>
-          <Lozenge>{rulesQuery.data.patterns.length} sensitive path globs (+3)</Lozenge>
-          <Lozenge>{rulesQuery.data.testPatterns.length} test path globs (+2 if absent)</Lozenge>
-          <Lozenge>0 Jira links (+2)</Lozenge>
-        </Inline>
-      )}
-    </Stack>
+        <Text size="small">AI answers from Jira records. You decide.</Text>
+      </Stack>
+    </ReleaseSummary>
+    {rovoError && <SectionMessage appearance="warning" title={rovoError} />}
+    <Inline space="space.100" alignBlock="center" spread="space-between" shouldWrap>
+      <Button onClick={() => setShowDetails(open => !open)}>{showDetails ? 'Hide details' : 'View details'}</Button>
+      <Button appearance="subtle" onClick={() => setRevision(r => r + 1)}>Refresh data</Button>
+    </Inline>
 
-    <Tabs id="change-radar-tabs" selected={activeTab} onChange={index => setActiveTab(index)}>
+    {showDetails && <Tabs id="change-radar-tabs" selected={activeTab} onChange={index => setActiveTab(index)}>
       <TabList>
         <Tab>Environment Drift</Tab>
         <Tab>Release Readiness</Tab>
@@ -479,7 +569,7 @@ function App() {
                   {discoveredEnvs.map(slug => (
                     <Button
                       key={slug}
-                      appearance={slug === environment ? 'primary' : 'default'}
+                      isSelected={slug === environment}
                       onClick={() => selectEnvironment(slug)}
                     >
                       {slug}
@@ -495,7 +585,6 @@ function App() {
                   onChange={event => setEnvInput(event.target.value)}
                 />
                 <Button
-                  appearance="primary"
                   isDisabled={!envInput.trim()}
                   onClick={() => selectEnvironment(envInput)}
                 >
@@ -518,6 +607,14 @@ function App() {
               <Label labelFor="release">Fix version</Label>
               <Select inputId="release" options={versions.options} value={version} onChange={setVersion} />
               <ReleaseView result={release} onAskPath={jumpToPathOwner} />
+              {rulesQuery.data && (
+                <Inline space="space.100" alignBlock="center" shouldWrap>
+                  <Lozenge>Policy: large diff &gt;= {rulesQuery.data.largeDiffLines} lines (+2)</Lozenge>
+                  <Lozenge>{rulesQuery.data.patterns.length} sensitive path globs (+3)</Lozenge>
+                  <Lozenge>{rulesQuery.data.testPatterns.length} test path globs (+2 if absent)</Lozenge>
+                  <Lozenge>0 Jira links (+2)</Lozenge>
+                </Inline>
+              )}
             </>}
             {versions.options?.length === 0 && (
               <SectionMessage appearance="information" title="No Jira versions in this project yet">
@@ -559,7 +656,7 @@ function App() {
                 {['db/migrations', 'infra', 'contracts', 'checkout'].map(sample => (
                   <Button
                     key={sample}
-                    appearance={targetPath === sample ? 'primary' : 'default'}
+                    isSelected={targetPath === sample}
                     onClick={() => { setPathInput(sample); setTargetPath(sample); }}
                   >
                     {sample}
@@ -575,7 +672,6 @@ function App() {
                 onChange={event => setPathInput(event.target.value)}
               />
               <Button
-                appearance="primary"
                 isDisabled={!pathInput.trim()}
                 onClick={() => setTargetPath(pathInput.trim())}
               >
@@ -586,7 +682,7 @@ function App() {
           </Stack>
         </Box>
       </TabPanel>
-    </Tabs>
+    </Tabs>}
   </Stack>;
 }
 
