@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/5d739949-562b-4563-a4bc-9fe291469724
   runtime:
     name: nodejs24.x
   # Note: Atlassian announced `app.rovo` discovery metadata on Nov 27, 2026 with
