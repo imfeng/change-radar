@@ -1,14 +1,20 @@
 # Change Radar
 
-Built for **Codegeist 2026**, Change Radar gives release engineers, code reviewers, and AI coding agents a shared, deterministic answer to four release questions: **what merged after the last successful deployment, did a later rollout fail, what is blocking or risky in the next Jira Fix Version, and who should review a changed path?**
+Know what's blocking your release before you try again. Change Radar uses Jira to show what merged since the last successful rollout, what’s still open and who to ask.
 
-Open **Change Radar** inside any Jira Software project for a 4-tab native UI Kit console (**Environment Drift**, **Release Readiness**, **Release Notes Draft**, and **Who to Ask**), configure installation-wide risk rules in **Jira Admin**, and query the exact same read-only backend from **Rovo Studio**, **Claude Code**, **Cursor**, or **Codex CLI** via `rovo:mcp`.
+In Jira, **Hold for review** points to RADAR-5, an open task to verify the invoice update. Three cards show the last successful production release (2.7.0), three recorded merges since then and who to ask. Sam Rivera wrote the invoice change.
 
-On a Jira site with Rovo enabled, click **Ask Change Radar AI** to open the built-in agent with your project key and selected fix version. Ask about release blockers, changes since the last successful production deployment, or who worked on a path, and the agent will cite Jira evidence from Change Radar's read-only actions.
+Select **Ask Change Radar AI**. In our demo, Rovo recommends waiting and links to four open tasks. Only RADAR-5 carries the release-blocker label. It blocks RADAR-8, the rollback check in staging.
+
+Expand Evidence to see why the counts differ. Version 2.8.0 worked in staging and failed in production. Staging shows one merge since its last success. Production still shows three. The release engineer decides whether to retry.
 
 ## Demo and video
 
 [Video walkthrough script](VIDEO.md)
+
+- [How it works](docs/gallery/01-how-it-works.png)
+- [AI in action](docs/gallery/02-ai-in-action.png)
+- [Key screen](docs/gallery/03-key-screen.png)
 
 ## How it works
 
@@ -22,18 +28,33 @@ On a Jira site with Rovo enabled, click **Ask Change Radar AI** to open the buil
 
 ## Judge walkthrough
 
-1. Open the submission's Forge installation link, select a Jira Cloud test site you administer, and install **Change Radar**.
-2. Create a Jira Software project with standard issue types (`Task`, `Bug`, `Story`), Fix Versions, Labels, and Issue Linking enabled (for example `RADAR`).
-3. *(Optional but recommended for full CI receipt & diff demo)* Run the seed command below, then open the project, select **Change Radar** in project navigation, and grant app access if prompted.
-4. On **Environment Drift**, inspect the side-by-side **Environment comparison** table (`production` vs. `staging`):
-   - `production` shows 3 merges since `Radar Demo 2.7.0` and highlights **1 ignored failed deployment** (`Radar Demo 2.8.0`), proving the failed rollout did not move the cutoff.
-   - Click `staging` to view its newer `Radar Demo 2.8.0` baseline and single post-deploy merge.
-5. Switch to **Release Readiness** and select **Radar Demo 2.8.0 (Unreleased)**:
-   - The invoice migration scores **7** (`db/migrations/...` + `infra/worker.tf`, missing test path, `725` lines >= `400`) and blocks the rollback task via a real Jira `Blocks` link.
-   - The invoice contract change flags zero linked Jira issues (`Score 7`); the worker build displays `Unknown` evidence (`No recorded signals`).
-   - Click **`Who owns db/migrations?`** on the migration row to jump to **Who to Ask** (`Sam Rivera`, recorded change author), then inspect **Release Notes Draft** for copy-ready Markdown.
-6. In **Jira settings → Apps → Manage apps → Change Radar → Configure**, change the large-diff threshold from `400` to `1000` and click **Save risk rules**. Click **Refresh data** in Change Radar to watch the migration's `large-diff` signal disappear (`Score 7` → `Score 5`). Use **Reset to defaults** when finished.
-7. Connect Rovo Studio, Claude Code, Cursor, or Codex CLI via [docs/mcp.md](docs/mcp.md) and install [skills/change-radar/SKILL.md](skills/change-radar/SKILL.md). Ask: *"In RADAR, what merged since production last deployed, did any deploy fail, and who should review db/migrations?"* Then ask for release notes and blockers for `Radar Demo 2.8.0`.
+1. As site admin, install Change Radar on a Jira Cloud test site. Create a disposable software project with key RADAR. In Space settings, open Features and enable Releases. Use an account that can manage versions and create, edit, link and close issues.
+
+2. For a quick test, create an unreleased version called Retry. Create two tasks with Fix versions set to Retry. Move “Checkout fix” to Done. Leave “Verify rollback” open with the label release-blocker. Skip to step 5.
+
+3. For the video sample instead, enable issue linking with the Blocks type. Use standard fields with no extra required fields. Download the repository under Try it out. With Node.js 24, preview the sample from the repository root, replacing YOUR-SITE.
+
+npm run seed -- --site YOUR-SITE.atlassian.net --project RADAR
+
+4. The preview writes nothing. To create sample issues, versions and simulated rollouts, set JIRA_EMAIL and JIRA_API_TOKEN privately in your environment. For scoped tokens, set JIRA_CLOUD_ID too. Repeat the command with --apply. Move any indicated issues to Done.
+
+5. After Jira indexes the issues, open Change Radar in project navigation. Grant access if prompted. Look for “Hold for review” with the invoice check in the sample or “Verify rollback” in Retry.
+
+6. Check the three cards. In the sample, “Last success” shows Radar Demo 2.7.0 with 2.8.0 marked failed. “Changes since then” shows 3 recorded merges. “Who to ask” shows Sam Rivera. Retry alone has no rollout history.
+
+7. With Rovo Chat enabled, click Ask Change Radar AI. Send the question if it stays in the composer. Check the cited Jira keys against Evidence. Wording and issue numbers may vary.
+
+8. Expand Evidence. In Environment Drift, compare production’s three recorded merges with staging’s one. With only Retry, expect no successful deployment record.
+
+9. In Release Readiness, check the Fix version. For Radar Demo 2.8.0, find the 725-line invoice change, Score 7 and the rollback task it blocks. For Retry, find Verify rollback.
+
+10. For the sample, click “Who owns db/migrations?” on the invoice change. In Who to Ask, check that the Jira key beside Sam Rivera links to the invoice task.
+
+11. In Release Notes Draft, find the completed checkout fix and the separate Open Release Blockers section. For Retry, move Verify rollback to Done in Jira. After indexing, click Refresh data to see it under completed work. Reopen it and refresh before the optional MCP test.
+
+12. Optional MCP test for agent creators. In Ask Rovo, choose Create agent from the agent selector, then “skip to manual step”. Under Tools, select Add tools, Connected apps, then Change Radar. Add all six tools, name the agent and select Publish on the test site.
+
+13. Ask your agent “What blocks Radar Demo 2.8.0 in RADAR? Cite the Jira keys.” For the quick test, substitute Retry. Compare the answer with Release Readiness.
 
 ### Seed demo data
 
