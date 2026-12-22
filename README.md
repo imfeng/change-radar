@@ -1,6 +1,6 @@
 # Change Radar
 
-Know what's blocking your release before you try again. Change Radar uses Jira to show what merged since the last successful rollout, what’s still open and who to ask.
+**Know what's blocking your release before you try again.** In 2012, Knight Capital missed one server in an update. One attempt to fix it [made the problem worse](https://www.sec.gov/files/litigation/admin/2013/34-70694.pdf). **About 45 minutes of trading errors cost the company more than [$460 million](https://www.sec.gov/newsroom/press-releases/2013-222).** Change Radar gives release teams the facts in Jira before they try again: every recorded merge since the last release that worked, the open tasks that still block them and who wrote the risky change.
 
 In Jira, **Hold for review** points to RADAR-5, an open task to verify the invoice update. Three cards show the last successful production release (2.7.0), three recorded merges since then and who to ask. Sam Rivera wrote the invoice change.
 

@@ -10,6 +10,12 @@ Know what's blocking your release before you try again. Change Radar uses Jira t
 
 **Know what's blocking your release before you try again.**
 
+Your release failed. Would you hit retry? In 2012, Knight Capital missed one server in an update. One attempt to fix it [made the problem worse](https://www.sec.gov/files/litigation/admin/2013/34-70694.pdf). **About 45 minutes of trading errors cost the company more than [$460 million](https://www.sec.gov/newsroom/press-releases/2013-222).** Change Radar gives release teams the facts in Jira before they try again:
+
+- **See what changed.** Every recorded merge since the last release that worked.
+- **See what still blocks you.** Ask the AI and follow its links to the open Jira tasks.
+- **Know who to ask.** The person who wrote the risky change.
+
 ### Inspiration
 
 The production rollout failed. Should we try again? In our demo, Jira shows no recorded merges after the failure. Count from **the last successful rollout** and you find three. One changes existing invoices. Could we roll it back while a batch is running?
@@ -121,11 +127,3 @@ We reused the same release logic in Jira and MCP. Our Forge CLI rejected app.rov
 ## Which AI tools have you leveraged
 
 Claude Code coordinated the work, made the gallery images, recorded the live demo and handled submission steps. OpenAI Codex helped write and review the code and copy, deployed the app, seeded demo data and edited the video. Cursor assisted with development. Grok Bot filled in the Devpost form. We used ElevenLabs text-to-speech for narration.
-
-## Installation link
-
-{{INSTALL_LINK}}
-
-## Video demo link
-
-{{YOUTUBE_LINK}}
