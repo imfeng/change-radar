@@ -48,17 +48,9 @@ function Fact({ label, value, note }) {
 }
 
 function releaseAnswer(data, deploy, versions, loading, error) {
-  const total = data?.blockers.total;
-  const lastAttempt = deploy?.ignoredFailedDeployments.items[0];
-  if (total > 0) {
-    const retry = lastAttempt && lastAttempt.release === data.version.name && ['failed', 'rolled_back'].includes(lastAttempt.state);
-    const action = data.version.released ? 'Review the release' : retry ? 'Hold the retry' : 'Hold the release';
-    const count = data.partial ? `at least ${total}` : total;
-    const unknown = data.blockers.items.some(item => item.status === 'Unknown');
-    const noun = unknown ? (total === 1 ? 'item to check' : 'items to check') : (total === 1 ? 'open blocker' : 'open blockers');
-    return { title: `${action} · ${count} ${noun}`, color: data.version.released ? 'color.background.warning' : 'color.background.danger' };
-  }
   const check = title => ({ title, color: 'color.background.warning' });
+  const lastAttempt = deploy?.ignoredFailedDeployments.items[0];
+  if (data?.blockers.total) return check(data.version.released ? 'Review the release' : 'Hold for review');
   if (loading) return { title: 'Checking Jira…', color: 'color.background.information' };
   if (error) return check('Could not load all Jira records');
   if (!versions.options?.length) return check('No Jira versions recorded');
@@ -77,8 +69,9 @@ function ReleaseSummary({ version, versions, release, environment, deployment, c
   const deploy = deployment.data;
   const loading = versions.loading || release.loading || deployment.loading;
   const error = versions.error || release.error || deployment.error;
-  const blocker = data?.blockers.items[0];
-  const focus = blocker || data?.risky.items[0];
+  const blocker = data?.blockers.items.find(item => item.status !== 'Unknown' &&
+    item.reasons.some(reason => reason === 'Tagged release-blocker' || reason.startsWith('Blocks ')));
+  const focus = blocker || data?.blockers.items[0] || data?.risky.items[0];
   const change = focus && [...data.risky.items, ...data.issues.items].find(row => row.key === focus.key);
   const contact = change?.author || focus?.assignee;
   const baseline = deploy?.baseline;
@@ -95,6 +88,7 @@ function ReleaseSummary({ version, versions, release, environment, deployment, c
             <Text weight="medium">{['Change Radar', environment, version?.name].filter(Boolean).join(' · ')}</Text>
             <Heading size="xlarge">{title}</Heading>
             {focus && <Inline space="space.100" alignBlock="center" shouldWrap>
+              {blocker && <Lozenge appearance="danger">Blocker</Lozenge>}
               <Link href={focus.href}>{focus.key}</Link>
               <Text maxLines={1}>{focus.summary}</Text>
             </Inline>}
@@ -111,7 +105,7 @@ function ReleaseSummary({ version, versions, release, environment, deployment, c
         value={baseline ? `${merges} recorded ${merges === 1 ? 'merge' : 'merges'}` : pending}
         note={deploy?.partial ? 'Partial Jira records' : deploy?.unknownMergeTime.total ? 'Some merge times are unknown' : null} />
       <Fact label="Who to ask" value={contact || (versions.loading || release.loading ? 'Checking…' : data ? 'No contact recorded' : 'Unknown')}
-        note={contact ? `${change?.author ? 'Change author' : 'Assignee'} · ${focus.key}` : null} />
+        note={contact ? (change?.author ? 'Change author' : 'Jira assignee') : null} />
     </Inline>
   </Stack>;
 }
@@ -184,7 +178,7 @@ function IssueTable({ rows, emptyMessage, onAskPath }) {
             {
               key: `${issue.key}-${issue.risk.score}`,
               content: <Stack space="space.050">
-                <Lozenge appearance={issue.risk.score >= 5 ? 'removed' : issue.risk.score ? 'inprogress' : 'default'}>
+                <Lozenge appearance="neutral">
                   {issue.risk.score ? `Score ${issue.risk.score}` : 'No recorded signals'}
                 </Lozenge>
                 {issue.risk.signals.map(({ code, detail }) => <Text key={code}>{detail}</Text>)}
@@ -239,7 +233,7 @@ function EnvironmentComparison({ result, activeEnv, onSelectEnv }) {
             key: `${item.environment}-failed`,
             content: item.latestFailed ? <Stack space="space.050">
               <Inline space="space.100" alignBlock="center" shouldWrap>
-                <Lozenge appearance="removed">{item.ignoredFailedCount} ignored ({item.latestFailed.state})</Lozenge>
+                <Lozenge>{item.ignoredFailedCount} ignored ({item.latestFailed.state})</Lozenge>
                 <Link href={item.latestFailed.href}>{item.latestFailed.key}</Link>
               </Inline>
               <Text>{item.latestFailed.release ?? item.environment} · {readableTime(item.latestFailed.deployedAt)}</Text>
@@ -250,7 +244,7 @@ function EnvironmentComparison({ result, activeEnv, onSelectEnv }) {
             content: item.baseline ? <Stack space="space.050">
               <Text>{item.changesSinceCount} merge(s)</Text>
               {item.maxRiskScore > 0 && (
-                <Lozenge appearance={item.maxRiskScore >= 5 ? 'removed' : 'inprogress'}>
+                <Lozenge appearance="neutral">
                   Max score {item.maxRiskScore}
                 </Lozenge>
               )}
@@ -292,7 +286,7 @@ function DeploymentView({ result, onAskPath }) {
           <Text>Failed or aborted rollouts never advance an environment baseline:</Text>
           {failedItems.slice(0, 4).map(item => (
             <Inline key={item.key} space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance="removed">{item.state}</Lozenge>
+              <Lozenge>{item.state}</Lozenge>
               <Link href={item.href}>{item.key}</Link>
               <Text>{item.release ?? item.environment} · {readableTime(item.deployedAt)}</Text>
               {item.source && <Link href={item.source} openNewTab>CI run</Link>}
@@ -350,7 +344,7 @@ function ReleaseView({ result, onAskPath }) {
       <Text>{data.coverage.incompleteRiskEvidence} with incomplete diff/link evidence</Text>
     </Inline>
     <SectionMessage
-      appearance={data.blockers.total ? 'error' : 'information'}
+      appearance={data.blockers.total ? 'warning' : 'information'}
       title={data.blockers.total ? `${data.blockers.total} item(s) need release attention` : 'No open blockers in the scanned issues'}
     >
       <Stack space="space.100">
@@ -541,8 +535,10 @@ function App() {
     </ReleaseSummary>
     {rovoError && <SectionMessage appearance="warning" title={rovoError} />}
     <Inline space="space.100" alignBlock="center" spread="space-between" shouldWrap>
-      <Button onClick={() => setShowDetails(open => !open)}>{showDetails ? 'Hide details' : 'View details'}</Button>
-      <Button appearance="subtle" onClick={() => setRevision(r => r + 1)}>Refresh data</Button>
+      <Button iconBefore={showDetails ? 'chevron-down' : 'chevron-right'} onClick={() => setShowDetails(open => !open)}>
+        Evidence
+      </Button>
+      {showDetails && <Button appearance="subtle" onClick={() => setRevision(r => r + 1)}>Refresh data</Button>}
     </Inline>
 
     {showDetails && <Tabs id="change-radar-tabs" selected={activeTab} onChange={index => setActiveTab(index)}>
